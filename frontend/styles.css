@@ -815,6 +815,39 @@ body {
   color: var(--accent-danger);
 }
 
+.mic-control-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.mic-level-meter {
+  width: 7px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  padding: 1px;
+}
+
+.mic-level-fill {
+  width: 100%;
+  height: 6%;
+  border-radius: 999px;
+  background: linear-gradient(to top, #34d399, #fbbf24, #ef4444);
+  transition: height 0.06s linear;
+}
+
+.stt-banner.is-error {
+  border-color: var(--accent-danger);
+  background: color-mix(in srgb, var(--accent-danger) 14%, var(--bg-surface));
+  color: var(--accent-danger);
+}
+
 .tool-btn.is-muted {
   color: var(--text-muted);
   background: transparent;

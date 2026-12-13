@@ -16,10 +16,11 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import time
 from typing import Any
 import uuid
 
-from backend.avatar_bridge import AvatarWorkerClient
+from backend.avatar_bridge import AvatarWorkerClient, save_local_audio
 from backend.models import (
     CAVEMAN_RULES_SUMMARY,
     GTA_VI_RULES_SUMMARY,
@@ -575,6 +576,8 @@ class PanelOrchestrator:
         used_mode = provider.mode
         used_model = provider.model_name
 
+        t_turn_start = time.perf_counter()
+        t_llm_start = t_turn_start
         try:
             response_text = await provider.generate(agent, system_prompt, timeline_snapshot)
         except Exception as exc:
@@ -593,8 +596,9 @@ class PanelOrchestrator:
                 used_model = self._mock_provider.model_name
             else:
                 raise
+        t_llm = time.perf_counter() - t_llm_start
 
-        # Fase 2: Bereidt voor (TTS / Colab GPU MP4 renderen — nog GEEN spreek-animatie)
+        # Fase 2: Bereidt voor (edge-tts MP3 genereren + optioneel Colab GPU MP4 renderen)
         self.active_phase = "preparing"
         await emit(
             {
@@ -607,10 +611,14 @@ class PanelOrchestrator:
             }
         )
 
-        avatar_media: dict[str, Any] | None = None
-        if self.avatar_bridge.is_configured():
+        # Genereer ALTIJD eerst de echte neurale edge-tts MP3 op de backend en cache lokaal.
+        # Zo speelt de frontend ALTIJD de echte neurale stem af, zelfs als Colab faalt of een timeout geeft!
+        t_tts = 0.0
+        audio_bytes: bytes | None = None
+        local_audio_url: str | None = None
+        if wait_for_speech:
+            t_tts_start = time.perf_counter()
             try:
-                # Piste 1: genereer eerst edge-tts MP3 en stuur die samen met het portret naar Colab MuseTalk
                 audio_bytes, _ = await self.tts_service.synthesize(
                     text=response_text,
                     speaker=agent.agent_id,
@@ -619,6 +627,22 @@ class PanelOrchestrator:
                     rate=self.tts_settings.get("rate", "+5%"),
                     scenario=self.scenario,
                 )
+                local_audio_url = save_local_audio(turn_id, audio_bytes)
+            except Exception as exc:
+                await emit(
+                    {
+                        "type": "notice",
+                        "level": "warning",
+                        "message": f"Neurale TTS (edge-tts) tijdelijk niet bereikbaar: {exc}",
+                    }
+                )
+            t_tts = time.perf_counter() - t_tts_start
+
+        t_colab = 0.0
+        avatar_media: dict[str, Any] | None = None
+        if self.avatar_bridge.is_configured() and audio_bytes:
+            t_colab_start = time.perf_counter()
+            try:
                 audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
                 portrait_b64 = self._read_portrait_base64(agent.agent_id)
                 avatar_media = await self.avatar_bridge.render_avatar(
@@ -633,10 +657,18 @@ class PanelOrchestrator:
                     {
                         "type": "notice",
                         "level": "warning",
-                        "message": f"Colab GPU worker overgeslagen ({exc}); lokale Piste 2 gebruikt.",
+                        "message": f"Colab MuseTalk overgeslagen ({exc}); neurale edge-tts audio op lokaal portret gebruikt.",
                     }
                 )
                 avatar_media = None
+            t_colab = time.perf_counter() - t_colab_start
+
+        t_total = time.perf_counter() - t_turn_start
+        print(
+            f"[TIMING] LLM: {t_llm:.2f}s | TTS (edge-tts): {t_tts:.2f}s | "
+            f"Colab MuseTalk: {t_colab:.2f}s | Totaal: {t_total:.2f}s  ({meta['name']} via {used_mode})",
+            flush=True,
+        )
 
         entry = self._create_entry(
             speaker=agent.agent_id,
@@ -660,6 +692,7 @@ class PanelOrchestrator:
                 "entry": entry.to_dict(),
                 "turn_id": turn_id,
                 "await_speech": wait_for_speech,
+                "audio_url": local_audio_url,
                 "avatar_media": avatar_media,
             }
         )

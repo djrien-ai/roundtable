@@ -1,4 +1,10 @@
-"""Consumenten-spoor: roept lokaal ingelogde CLI-tools (`gemini`, `claude`) aan via subprocess."""
+"""Consumenten-spoor: roept lokaal ingelogde CLI-tools (`gemini`, `claude`) aan via subprocess.
+
+Geoptimaliseerd voor lage latentie in live spraakgesprekken:
+- `claude`: gebruikt `-p`, `--system-prompt`, `--output-format text`, `--no-session-persistence`, `--tools ""`, `--effort low`
+- `gemini`: gebruikt `-p`, `-o text`, `--skip-trust`
+- Beide draaien vanuit een lege temp-map zodat ze geen grote werkdirectory of CLAUDE.md hoeven in te lezen.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ import asyncio
 import os
 from pathlib import Path
 import shutil
+import tempfile
 
 from backend.models import (
     AgentConfig,
@@ -24,6 +31,9 @@ COMMON_BIN_DIRS = (
     str(Path.home() / ".nvm" / "current" / "bin"),
 )
 
+CLI_WORKDIR = Path(tempfile.gettempdir()) / "roundtable_cli_cwd"
+CLI_WORKDIR.mkdir(parents=True, exist_ok=True)
+
 
 def resolve_cli_binary(binary_name: str) -> str | None:
     """Zoekt een lokale CLI-binary op in PATH én gangbare macOS/Linux installatiemappen."""
@@ -33,9 +43,7 @@ def resolve_cli_binary(binary_name: str) -> str | None:
     if found:
         return found
 
-    search_path = os.pathsep.join(
-        [os.environ.get("PATH", ""), *COMMON_BIN_DIRS]
-    )
+    search_path = os.pathsep.join([os.environ.get("PATH", ""), *COMMON_BIN_DIRS])
     return shutil.which(binary_name, path=search_path)
 
 
@@ -44,7 +52,7 @@ class CLIProvider(BaseLLMProvider):
 
     mode = "cli"
 
-    def __init__(self, config: ProviderConfig, timeout_seconds: float = 75.0) -> None:
+    def __init__(self, config: ProviderConfig, timeout_seconds: float = 65.0) -> None:
         self.config = config
         self.binary_name = (
             config.cli_binary.strip()
@@ -68,15 +76,16 @@ class CLIProvider(BaseLLMProvider):
 
         transcript = format_timeline_for_llm(timeline)
         turn_prompt = (
-            f"Gedeelde gesprekstijdlijn tot nu toe:\n{transcript}\n\n"
-            f"Jij ({agent.display_name}) krijgt nu het woord. "
-            "Reageer direct en scherp volgens de Caveman-regels (max. 3-4 zinnen, geen begroeting)."
+            f"Shared conversation timeline so far:\n{transcript}\n\n"
+            f"It is your turn ({agent.display_name}) to speak right now. "
+            "Respond directly in character with 2 to 4 short spoken sentences and zero fluff."
         )
 
         cmd = self._build_command(binary_path, system_prompt, turn_prompt)
 
         env = os.environ.copy()
         env["PATH"] = os.pathsep.join([env.get("PATH", ""), *COMMON_BIN_DIRS])
+        CLI_WORKDIR.mkdir(parents=True, exist_ok=True)
 
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -84,6 +93,7 @@ class CLIProvider(BaseLLMProvider):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                cwd=str(CLI_WORKDIR),
             )
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
                 proc.communicate(),
@@ -115,9 +125,7 @@ class CLIProvider(BaseLLMProvider):
             )
 
         if not stdout:
-            raise CLIProviderError(
-                f"CLI '{self.binary_name}' gaf een leeg antwoord terug."
-            )
+            raise CLIProviderError(f"CLI '{self.binary_name}' gaf een leeg antwoord terug.")
 
         return enforce_caveman_limits(stdout, max_sentences=4)
 
@@ -134,14 +142,26 @@ class CLIProvider(BaseLLMProvider):
                 system_prompt,
                 "--output-format",
                 "text",
+                "--no-session-persistence",
+                "--tools",
+                "",
+                "--effort",
+                "low",
             ]
             if model and not model.endswith("-cli"):
                 cmd.extend(["--model", model])
             return cmd
 
-        # Gemini CLI (of vergelijkbare prompt-CLI): stuur systeemprompt + tijdlijn mee via -p
-        combined = f"SYSTEEMINSTRUCTIE:\n{system_prompt}\n\n---\n\n{turn_prompt}"
-        cmd = [binary_path, "-p", combined]
+        # Gemini CLI: snelle headless tekstmodus zonder workspace-trust prompt
+        combined = f"SYSTEM INSTRUCTIONS:\n{system_prompt}\n\n---\n\n{turn_prompt}"
+        cmd = [
+            binary_path,
+            "-p",
+            combined,
+            "-o",
+            "text",
+            "--skip-trust",
+        ]
         if model and not model.endswith("-cli"):
             cmd.extend(["-m", model])
         return cmd

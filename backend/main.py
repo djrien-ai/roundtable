@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 
+from backend.avatar_bridge import resolve_local_media_path
 from backend.orchestrator import AVATARS_DIR, PanelOrchestrator, TurnBusyError
 from backend.tts import NeuralTTSService, TTSUnavailableError
 
@@ -188,6 +189,16 @@ async def update_settings(payload: SettingsPayload) -> dict[str, Any]:
     updated = orchestrator.update_settings(updates, persist=True)
     await manager.broadcast(orchestrator.get_state())
     return {"status": "ok", "settings": updated}
+
+
+@app.get("/api/avatar_media/{clip_name}")
+async def serve_proxied_avatar_media(clip_name: str) -> FileResponse:
+    """Serveert lokaal geproxiede Colab MP4-video's en gecachte edge-tts MP3's (same-origin, zonder Localtunnel-blokkade)."""
+    media_path = resolve_local_media_path(clip_name)
+    if not media_path:
+        raise HTTPException(status_code=404, detail="Mediabestand niet gevonden of verlopen.")
+    media_type = "audio/mpeg" if media_path.suffix.lower() == ".mp3" else "video/mp4"
+    return FileResponse(media_path, media_type=media_type)
 
 
 @app.post("/api/avatar-worker/test")

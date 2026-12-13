@@ -89,13 +89,17 @@
     currentSpeakingAgent: null,
     speechWatchdog: null,
 
-    // Hands-free STT (Auto-Flow microfoon)
-    micModeActive: false, // gebruiker heeft Mic AAN gezet
+    // Hands-free STT (Auto-Flow microfoon) + live audio-niveaumeter
+    micModeActive: false,
     recognition: null,
     isRecognizing: false,
     sttSilenceTimer: null,
     sttAccumulatedText: "",
+    sttLastText: "",
     sttPausedForAgents: false,
+    micStream: null,
+    micAnalyser: null,
+    micMeterRaf: null,
 
     reconnectTimer: null,
     userPulseTimer: null,
@@ -152,6 +156,8 @@
   const sendBtn = document.getElementById("sendBtn");
 
   const btnMic = document.getElementById("btnMic");
+  const micLevelMeter = document.getElementById("micLevelMeter");
+  const micLevelFill = document.getElementById("micLevelFill");
   const btnCamera = document.getElementById("btnCamera");
   const btnTtsMute = document.getElementById("btnTtsMute");
   const btnAutoFlow = document.getElementById("btnAutoFlow");
@@ -560,7 +566,7 @@
     }
   }
 
-  async function playColabVideoTurn(entry, turnId, avatarMedia) {
+  async function playColabVideoTurn(entry, turnId, avatarMedia, preCachedAudioUrl) {
     const speakerId = entry.speaker;
     const videoEl = avatarStage.getVideoElement(speakerId);
     if (!videoEl || !avatarMedia || !avatarMedia.video_url) {
@@ -570,6 +576,7 @@
     // Blijf op `Bereidt voor...` tot het `<video>`-element daadwerkelijk `playing` afgeeft
     setTilePhase(speakerId, "preparing", entry.speaker_name);
     videoEl.muted = state.ttsMuted;
+    // Lokaal geproxiede `/api/avatar_media/{clip_id}.mp4` URL (same-origin, geen Localtunnel-blokkade!)
     videoEl.src = avatarMedia.video_url;
     videoEl.load();
 
@@ -586,11 +593,11 @@
 
     videoEl.onerror = () => {
       avatarStage.stopVideo(speakerId);
-      // Val terug op Piste 2 neurale audio als de video-URL faalt
-      playLocalNeuralAudio(entry, turnId);
+      // Val ALTIJD terug op echte neurale edge-tts MP3 (nooit direct op robotstem!)
+      playLocalNeuralAudio(entry, turnId, preCachedAudioUrl);
     };
 
-    const fallbackMs = Math.max(8000, Math.min(38000, entry.text.length * 95 + 6000));
+    const fallbackMs = Math.max(8000, Math.min(42000, entry.text.length * 95 + 6500));
     state.speechWatchdog = setTimeout(() => confirmSpeechDone(turnId, "colab_video_timeout"), fallbackMs);
 
     try {
@@ -602,37 +609,46 @@
     }
   }
 
-  async function playLocalNeuralAudio(entry, turnId) {
+  async function playLocalNeuralAudio(entry, turnId, preCachedAudioUrl = null) {
     const speakerId = entry.speaker;
-    // Blijf op `Bereidt voor...` tijdens het ophalen van `/api/tts` (NOOIT vooraf animeren)
+    // Blijf op `Bereidt voor...` tijdens laden van MP3 (NOOIT vooraf animeren)
     setTilePhase(speakerId, "preparing", entry.speaker_name);
 
     const controller = new AbortController();
     state.activeFetchAbort = controller;
+    let audioSrc = preCachedAudioUrl;
 
     try {
-      const isGta = state.scenario === "gta_vi";
-      const resp = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          text: entry.text,
-          speaker: speakerId,
-          voice: isGta ? null : state.ttsVoices[speakerId] || null,
-          language: isGta ? "en" : state.ttsLanguage,
-          scenario: state.scenario,
-          rate: formatRateToEdgePercent(state.ttsRateFactor),
-        }),
-      });
+      if (!audioSrc) {
+        const isGta = state.scenario === "gta_vi";
+        const resp = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            text: entry.text,
+            speaker: speakerId,
+            voice: isGta ? null : state.ttsVoices[speakerId] || null,
+            language: isGta ? "en" : state.ttsLanguage,
+            scenario: state.scenario,
+            rate: formatRateToEdgePercent(state.ttsRateFactor),
+          }),
+        });
 
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const mp3Blob = await resp.blob();
+        if (!resp.ok) throw new Error(`TTS_HTTP_${resp.status}`);
+        const mp3Blob = await resp.blob();
+        if (state.currentSpeechTurnId !== turnId) return;
+        revokeActiveBlob();
+        state.activeBlobUrl = URL.createObjectURL(mp3Blob);
+        audioSrc = state.activeBlobUrl;
+      }
+
       if (state.currentSpeechTurnId !== turnId) return;
 
-      ensureAudioGraph();
-      revokeActiveBlob();
-      state.activeBlobUrl = URL.createObjectURL(mp3Blob);
+      const ctx = ensureAudioGraph();
+      if (ctx && ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
 
       ttsAudioPlayer.onplaying = () => {
         if (state.currentSpeechTurnId !== turnId) return;
@@ -647,21 +663,35 @@
       };
 
       ttsAudioPlayer.onerror = () => {
-        if (state.currentSpeechTurnId === turnId) {
+        if (state.currentSpeechTurnId !== turnId) return;
+        // Als gecachte audio_url faalde, probeer eerst nog één keer /api/tts voordat we fallback gebruiken
+        if (preCachedAudioUrl) {
+          playLocalNeuralAudio(entry, turnId, null);
+        } else {
           speakWithBrowserFallback(entry, turnId);
         }
       };
 
-      ttsAudioPlayer.src = state.activeBlobUrl;
+      ttsAudioPlayer.src = audioSrc;
       ttsAudioPlayer.muted = state.ttsMuted;
 
-      const fallbackMs = Math.max(7000, Math.min(36000, entry.text.length * 95 + 5000));
+      const fallbackMs = Math.max(7000, Math.min(40000, entry.text.length * 95 + 5500));
       state.speechWatchdog = setTimeout(() => confirmSpeechDone(turnId, "audio_timeout"), fallbackMs);
 
-      await ttsAudioPlayer.play();
+      try {
+        await ttsAudioPlayer.play();
+      } catch (playErr) {
+        if (playErr && playErr.name === "NotAllowedError") {
+          showToast("Browser blokkeerde autoplay — klik één keer op de pagina om neurale stemmen te ontgrendelen.", "warning");
+          confirmSpeechDone(turnId, "autoplay_blocked");
+          return;
+        }
+        throw playErr;
+      }
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (state.currentSpeechTurnId !== turnId) return;
+      // Alleen terugvallen op browser Web Speech API als edge-tts zelf onbereikbaar is (offline / 503)
       speakWithBrowserFallback(entry, turnId);
     } finally {
       if (state.activeFetchAbort === controller) {
@@ -670,7 +700,7 @@
     }
   }
 
-  async function handleAgentMediaTurn(entry, turnId, awaitSpeech, avatarMedia) {
+  async function handleAgentMediaTurn(entry, turnId, awaitSpeech, avatarMedia, preCachedAudioUrl) {
     const speakerId = entry.speaker;
     if (!awaitSpeech) {
       updateTileCaption(speakerId, entry.text);
@@ -680,7 +710,6 @@
     state.currentSpeechTurnId = turnId;
     state.currentSpeakingAgent = speakerId;
 
-    // Gedempt? Toon kort het antwoord en bevestig snel `speech_done`
     if (state.ttsMuted && !(avatarMedia && avatarMedia.video_url)) {
       updateTileCaption(speakerId, entry.text);
       const silentMs = Math.min(2200, Math.max(900, entry.text.length * 10));
@@ -688,19 +717,91 @@
       return;
     }
 
-    // Piste 1: Colab MuseTalk MP4 met ingebouwde audio
+    // Piste 1: Lokaal geproxiede Colab MuseTalk MP4 (met ingebouwde edge-tts audio)
     if (avatarMedia && avatarMedia.video_url) {
-      const ok = await playColabVideoTurn(entry, turnId, avatarMedia);
+      const ok = await playColabVideoTurn(entry, turnId, avatarMedia, preCachedAudioUrl);
       if (ok) return;
     }
 
-    // Piste 2: Lokaal fotorealistisch portret + neurale edge-tts audio + Web Audio AnalyserNode
-    await playLocalNeuralAudio(entry, turnId);
+    // Piste 2: Altijd eerst echte neurale edge-tts MP3 (reeds voorgecached op backend!)
+    await playLocalNeuralAudio(entry, turnId, preCachedAudioUrl);
   }
 
   // =========================================================================
-  // Hands-Free Auto-Flow Microfoon (1,8s stilte-detectie + auto-heractivatie)
+  // Hands-Free Auto-Flow Microfoon + Live Niveaumeter + Volledige Foutmeldingen
   // =========================================================================
+  async function startMicLevelMeter() {
+    stopMicLevelMeter();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      state.micStream = stream;
+      const ctx = ensureAudioGraph();
+      if (!ctx) return;
+
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.55;
+      source.connect(analyser);
+      state.micAnalyser = analyser;
+
+      if (micLevelMeter) micLevelMeter.classList.remove("hidden");
+      const data = new Uint8Array(analyser.fftSize);
+
+      const updateMeter = () => {
+        if (!state.micAnalyser || !state.micModeActive) return;
+        state.micAnalyser.getByteTimeDomainData(data);
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const norm = (data[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        const pct = Math.min(100, Math.max(6, Math.round(rms * 420)));
+        if (micLevelFill) micLevelFill.style.height = `${pct}%`;
+        state.micMeterRaf = requestAnimationFrame(updateMeter);
+      };
+      state.micMeterRaf = requestAnimationFrame(updateMeter);
+    } catch (err) {
+      const errMsg =
+        err && err.name === "NotAllowedError"
+          ? "Microfoontoegang geweigerd door browser. Sta microfoon toe in de adresbalk."
+          : err && err.name === "NotFoundError"
+          ? "Geen microfoon gevonden op deze MacBook."
+          : `Kon microfoon-audio niet openen: ${err ? err.message : "onbekende fout"}`;
+      showSttError(errMsg);
+    }
+  }
+
+  function stopMicLevelMeter() {
+    if (state.micMeterRaf) {
+      cancelAnimationFrame(state.micMeterRaf);
+      state.micMeterRaf = null;
+    }
+    if (state.micStream) {
+      state.micStream.getTracks().forEach((track) => track.stop());
+      state.micStream = null;
+    }
+    state.micAnalyser = null;
+    if (micLevelFill) micLevelFill.style.height = "6%";
+    if (micLevelMeter) micLevelMeter.classList.add("hidden");
+  }
+
+  function showSttError(message, fatal = false) {
+    sttBanner.classList.remove("hidden");
+    sttBanner.classList.add("is-error");
+    sttBannerText.textContent = message;
+    showToast(message, "error");
+    if (fatal) {
+      state.micModeActive = false;
+      btnMic.classList.remove("is-recording");
+      stopMicLevelMeter();
+    }
+  }
+
   function clearSttSilenceTimer() {
     if (state.sttSilenceTimer) {
       clearTimeout(state.sttSilenceTimer);
@@ -712,9 +813,9 @@
     clearSttSilenceTimer();
     const spoken = state.sttAccumulatedText.trim();
     state.sttAccumulatedText = "";
+    state.sttLastText = "";
     if (!spoken) return;
 
-    // Pauzeer STT tijdelijk zolang de AI-ronde loopt zodat de mic geen AI-audio oppikt
     if (state.autoFlow) {
       state.sttPausedForAgents = true;
       stopRecognitionInstance();
@@ -727,73 +828,103 @@
     if (state.recognition) {
       try {
         state.recognition.onend = null;
+        state.recognition.onerror = null;
+        state.recognition.onresult = null;
         state.recognition.stop();
       } catch {}
       state.recognition = null;
     }
     state.isRecognizing = false;
     sttBanner.classList.add("hidden");
+    sttBanner.classList.remove("is-error");
   }
 
   function startRecognitionInstance() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      showToast("Spraak-naar-tekst wordt niet ondersteund door deze browser.", "warning");
-      state.micModeActive = false;
-      btnMic.classList.remove("is-recording");
+      showSttError(
+        "Web Speech API (SpeechRecognition) wordt niet ondersteund door deze browser. Gebruik Google Chrome of Safari.",
+        true
+      );
       return;
     }
 
     if (state.isRecognizing || !state.micModeActive || state.isBusy) return;
 
     const recognition = new SpeechRecognition();
-    recognition.lang = state.scenario === "gta_vi" || state.ttsLanguage === "en" ? "en-US" : "nl-NL";
+    const recLang = state.scenario === "gta_vi" || state.ttsLanguage === "en" ? "en-US" : "nl-NL";
+    recognition.lang = recLang;
     recognition.interimResults = true;
     recognition.continuous = true;
+    recognition.maxAlternatives = 1;
     state.recognition = recognition;
     state.sttAccumulatedText = "";
+    state.sttLastText = "";
 
     recognition.onstart = () => {
       state.isRecognizing = true;
+      sttBanner.classList.remove("is-error");
       sttBannerText.textContent = state.autoFlow
-        ? "Microfoon actief — spreek vrijuit (1,8s stilte start automatisch het panel)..."
-        : "Microfoon actief — spreek je bericht in...";
+        ? `Microfoon actief (${recLang}) — spreek vrijuit (1,8s stilte = automatisch versturen)...`
+        : `Microfoon actief (${recLang}) — spreek je bericht in...`;
       sttBanner.classList.remove("hidden");
       setTilePhase("user", "speaking", "Jij");
     };
 
     recognition.onresult = (event) => {
-      let finals = "";
-      let interim = "";
+      let combined = "";
       for (let i = 0; i < event.results.length; i++) {
-        const chunk = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finals += `${chunk} `;
-        } else {
-          interim += chunk;
+        const alt = event.results[i][0];
+        if (alt && alt.transcript) {
+          combined += `${alt.transcript} `;
         }
       }
-      const combined = (finals + interim).trim();
-      if (combined) {
-        state.sttAccumulatedText = combined;
-        sttBannerText.textContent = `"${combined}"`;
-        messageInput.value = combined;
-        autoResizeInput();
+      const cleaned = combined.replace(/\s+/g, " ").trim();
+      if (!cleaned) return;
 
-        // Reset 1,8s stilte-timer na elk herkend spraakfragment
+      sttBanner.classList.remove("is-error");
+      state.sttAccumulatedText = cleaned;
+      sttBannerText.textContent = `"${cleaned}"`;
+      messageInput.value = cleaned;
+      autoResizeInput();
+
+      // Reset de 1,8s stilte-timer betrouwbaar bij elke herkende verandering
+      if (cleaned !== state.sttLastText) {
+        state.sttLastText = cleaned;
         clearSttSilenceTimer();
-        state.sttSilenceTimer = setTimeout(() => {
-          flushSpokenTranscript();
-        }, STT_SILENCE_MS);
+        if (state.autoFlow) {
+          state.sttSilenceTimer = setTimeout(() => {
+            flushSpokenTranscript();
+          }, STT_SILENCE_MS);
+        }
       }
     };
 
     recognition.onerror = (event) => {
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        showToast("Microfoontoegang geweigerd door de browser.", "error");
-        state.micModeActive = false;
-        btnMic.classList.remove("is-recording");
+      const code = event.error || "unknown";
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        showSttError(
+          "Microfoon geblokkeerd (not-allowed). Sta microfoontoegang toe in Chrome/Safari en klik opnieuw op Mic.",
+          true
+        );
         stopRecognitionInstance();
+      } else if (code === "audio-capture") {
+        showSttError(
+          "Geen audio-invoer (audio-capture). Controleer je MacBook microfoon-instellingen.",
+          true
+        );
+        stopRecognitionInstance();
+      } else if (code === "network") {
+        showSttError(
+          "Spraakherkenning netwerkfout (network). Brave/offline blokkeert Web Speech API — gebruik Chrome of Safari.",
+          true
+        );
+        stopRecognitionInstance();
+      } else if (code === "no-speech") {
+        sttBanner.classList.remove("hidden");
+        sttBannerText.textContent = `Geen spraak gehoord (${recLang}) — spreek dichter bij je mic (check het groene balkje)...`;
+      } else if (code !== "aborted") {
+        showSttError(`Spraakherkenning fout: ${code}`, false);
       }
     };
 
@@ -802,24 +933,23 @@
       state.recognition = null;
       if (!state.isBusy) setTilePhase("user", "idle");
 
-      // Als er nog niet-verzonden spraak is, verstuur die direct
       if (state.sttAccumulatedText.trim()) {
         flushSpokenTranscript();
         return;
       }
 
-      // Herstart automatisch als mic-modus nog AAN staat en het panel niet bezig is
       if (state.micModeActive && !state.isBusy && !state.sttPausedForAgents) {
-        setTimeout(() => startRecognitionInstance(), 260);
-      } else {
+        setTimeout(() => startRecognitionInstance(), 320);
+      } else if (!sttBanner.classList.contains("is-error")) {
         sttBanner.classList.add("hidden");
       }
     };
 
     try {
       recognition.start();
-    } catch {
+    } catch (err) {
       state.isRecognizing = false;
+      showSttError(`Kon spraakherkenning niet starten: ${err ? err.message : "fout"}`, false);
     }
   }
 
@@ -830,14 +960,15 @@
       state.sttPausedForAgents = false;
       btnMic.classList.remove("is-recording");
       stopRecognitionInstance();
+      stopMicLevelMeter();
       if (!state.isBusy) setTilePhase("user", "idle");
       showToast("Microfoon uitgeschakeld.");
     } else {
       state.micModeActive = true;
       state.sttPausedForAgents = false;
       btnMic.classList.add("is-recording");
+      startMicLevelMeter();
       if (state.isBusy) {
-        // Barge-in als gebruiker de mic aanzet terwijl een agent spreekt
         triggerBargeIn();
       }
       startRecognitionInstance();
@@ -1533,7 +1664,8 @@
               data.entry,
               data.turn_id,
               Boolean(data.await_speech),
-              data.avatar_media || null
+              data.avatar_media || null,
+              data.audio_url || null
             );
           } else {
             updateTileCaption("user", data.entry.text);
@@ -1713,8 +1845,11 @@
   resetBtn.addEventListener("click", () => {
     stopAllMedia();
     if (state.micModeActive) {
+      state.micModeActive = false;
       state.sttPausedForAgents = false;
+      btnMic.classList.remove("is-recording");
       stopRecognitionInstance();
+      stopMicLevelMeter();
     }
     sendPayload({ action: "hangup" });
   });
