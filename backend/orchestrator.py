@@ -576,21 +576,30 @@ class PanelOrchestrator:
         used_mode = provider.mode
         used_model = provider.model_name
 
+        effective_agent = AgentConfig(
+            agent_id=agent.agent_id,
+            display_name=meta["name"],
+            role=meta["role"],
+            persona_prompt=agent.persona_prompt,
+            accent=agent.accent,
+            enabled=agent.enabled,
+        )
+
         t_turn_start = time.perf_counter()
         t_llm_start = t_turn_start
         try:
-            response_text = await provider.generate(agent, system_prompt, timeline_snapshot)
+            response_text = await provider.generate(effective_agent, system_prompt, timeline_snapshot)
         except Exception as exc:
             if provider is not self._mock_provider:
                 await emit(
                     {
                         "type": "notice",
                         "level": "warning",
-                        "message": f"{agent.display_name} ({provider.mode}) faalde: {exc} — teruggevallen op simulatie.",
+                        "message": f"{meta['name']} ({provider.mode}) faalde: {exc} — teruggevallen op simulatie.",
                     }
                 )
                 response_text = await self._mock_provider.generate(
-                    agent, system_prompt, timeline_snapshot
+                    effective_agent, system_prompt, timeline_snapshot
                 )
                 used_mode = "mock"
                 used_model = self._mock_provider.model_name
