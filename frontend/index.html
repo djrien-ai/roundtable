@@ -317,6 +317,15 @@
             <span class="unread-badge hidden" id="chatUnreadBadge">0</span>
           </button>
 
+          <button type="button" class="tool-btn" id="btnDirector" title="Director Mode: vooraf gerenderd script, reacties starten direct">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 11v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8Z" />
+              <path d="m4 11 16-4-1-4L3 7Z" />
+              <path d="m8 6 2.5 3.5M13 5l2.5 3.5" />
+            </svg>
+            <span class="tool-label">Director</span>
+          </button>
+
           <button type="button" class="tool-btn" id="btnSettings" title="Instellingen (Portretten, CLI/API/Ollama, Neurale Stemmen &amp; Colab GPU)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
@@ -399,11 +408,49 @@
   <audio id="ttsAudioPlayer" preload="auto" crossorigin="anonymous"></audio>
 
   <!-- Instellingen Modal v4 -->
+  <div class="director-prompter hidden" id="directorPrompter" aria-live="polite">
+    <span class="director-prompter-tag">DIRECTOR</span>
+    <span id="directorPrompterText">Jouw regel...</span>
+    <span class="director-prompter-hint">Spreek je regel &rarr; Enter / &rarr; = reactie &middot; Esc = stoppen</span>
+  </div>
+
+  <div class="modal-backdrop hidden" id="directorModal" role="dialog" aria-modal="true" aria-labelledby="directorModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="directorModalTitle">Director Mode</h2>
+          <p class="modal-subtitle">
+            Schrijf een kort script (YOU / JASON / LUCIA). Render vooraf: stem + video per regel. Tijdens de opname zeg jij je regel live en starten de reacties direct.
+          </p>
+        </div>
+        <button type="button" class="icon-close-btn" id="btnCloseDirector" aria-label="Sluiten">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" x2="6" y1="6" y2="18" />
+            <line x1="6" x2="18" y1="6" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="settings-section">
+        <textarea id="directorScript" rows="10" style="width: 100%; font-family: ui-monospace, monospace; font-size: 0.8rem;"></textarea>
+        <div class="input-with-action" style="margin-top: 8px;">
+          <select id="directorVoice">
+            <option value="auto">Stem: Gemini TTS (beste kwaliteit) &rarr; Kokoro als terugval</option>
+            <option value="kokoro">Stem: Kokoro (lokaal, onbeperkt)</option>
+          </select>
+          <button type="button" class="btn-secondary" id="btnDirectorRender">Render clips</button>
+          <button type="button" class="btn-primary" id="btnDirectorStart">Start opname</button>
+        </div>
+        <p class="field-hint" id="directorMessage">Nog niets gerenderd.</p>
+        <ol class="director-lines" id="directorLines"></ol>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
-          <h2 id="settingsModalTitle">Roundtable v4 Instellingen</h2>
+          <h2 id="settingsModalTitle">Roundtable v5 Instellingen</h2>
           <p class="modal-subtitle">
             Upload fotorealistische portretten, koppel Colab MuseTalk GPU, stel Dual-Track providers (CLI/API/Ollama) en neurale stemmen in.
           </p>
@@ -449,6 +496,7 @@
               <label class="field-label" for="selectVoiceEngine">Stem-engine</label>
               <select id="selectVoiceEngine">
                 <option value="live">Gemini Live: denkt + spreekt in één keer (gratis, snelst)</option>
+                <option value="kokoro">Tekstmodel + Kokoro-82M (lokaal op je Mac, onbeperkt)</option>
                 <option value="gemini">Tekstmodel + Gemini TTS (gratis, max ~10/dag)</option>
                 <option value="edge">edge-tts (gratis, zonder key)</option>
               </select>
@@ -476,6 +524,22 @@
               <button type="button" class="btn-secondary btn-voice-preview" data-agent="claude">&#9654; Beluister</button>
             </div>
             <textarea id="liveStyle-claude" class="live-style-input" data-agent="claude" rows="2" style="width: 100%; margin-top: 6px;" placeholder="Regie: accent, leeftijd, tempo, houding..."></textarea>
+          </div>
+          <div class="kokoro-pick-row hidden" style="margin-top: 10px;">
+            <label class="field-label" for="kokoroVoice-gemini">Kokoro-stem Jason &amp; tempo</label>
+            <div class="input-with-action">
+              <select id="kokoroVoice-gemini" class="kokoro-voice-select" data-agent="gemini"></select>
+              <input type="number" id="kokoroSpeed-gemini" class="kokoro-speed-input" data-agent="gemini" min="0.7" max="1.3" step="0.01" style="max-width: 90px;" />
+              <button type="button" class="btn-secondary btn-voice-preview" data-agent="gemini" data-engine="kokoro">&#9654; Beluister</button>
+            </div>
+          </div>
+          <div class="kokoro-pick-row hidden" style="margin-top: 10px;">
+            <label class="field-label" for="kokoroVoice-claude">Kokoro-stem Lucia &amp; tempo</label>
+            <div class="input-with-action">
+              <select id="kokoroVoice-claude" class="kokoro-voice-select" data-agent="claude"></select>
+              <input type="number" id="kokoroSpeed-claude" class="kokoro-speed-input" data-agent="claude" min="0.7" max="1.3" step="0.01" style="max-width: 90px;" />
+              <button type="button" class="btn-secondary btn-voice-preview" data-agent="claude" data-engine="kokoro">&#9654; Beluister</button>
+            </div>
           </div>
           <p class="field-hint" id="voiceEngineHint">
             Gemini Live en Gemini TTS gebruiken <code>GEMINI_API_KEY</code> uit <code>.env</code> (gratis tier). Bij een fout of limiet valt de app automatisch terug op het tekstmodel + edge-tts.

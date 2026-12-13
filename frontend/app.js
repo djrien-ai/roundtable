@@ -1378,7 +1378,11 @@
 
     const isColab = data.avatar_mode === "colab";
     const voiceLabel =
-      data.voice_engine === "live" ? "Gemini Live" : data.voice_engine === "gemini" ? "Gemini TTS" : "edge-tts";
+      {
+        live: "Gemini Live",
+        kokoro: "Kokoro (lokaal)",
+        gemini: "Gemini TTS",
+      }[data.voice_engine] || "edge-tts";
     avatarModeBadge.textContent = isColab ? "Colab · Wav2Lip GPU" : `Live · ${voiceLabel}`;
     avatarModeBadge.classList.toggle("colab", isColab);
 
@@ -1630,6 +1634,47 @@
     });
   }
 
+  function syncVoicePickerVisibility() {
+    const engine = selectVoiceEngine ? selectVoiceEngine.value : "live";
+    document.querySelectorAll(".voice-pick-row").forEach((el) => el.classList.toggle("hidden", engine === "kokoro" || engine === "edge"));
+    document.querySelectorAll(".kokoro-pick-row").forEach((el) => el.classList.toggle("hidden", engine !== "kokoro"));
+  }
+  if (selectVoiceEngine) selectVoiceEngine.addEventListener("change", syncVoicePickerVisibility);
+
+  function renderKokoroPickers(s) {
+    const catalog = s.kokoro_voice_catalog || {};
+    const chosen = s.kokoro_voices || {};
+    document.querySelectorAll(".kokoro-voice-select").forEach((sel) => {
+      const agent = sel.dataset.agent;
+      const groups = agent === "claude" ? ["female", "male"] : ["male", "female"];
+      sel.innerHTML = "";
+      groups.forEach((g) => {
+        const og = document.createElement("optgroup");
+        og.label = g === "male" ? "Mannelijk (US)" : "Vrouwelijk (US)";
+        (catalog[g] || []).forEach((id) => {
+          const opt = document.createElement("option");
+          opt.value = id;
+          opt.textContent = id;
+          og.appendChild(opt);
+        });
+        sel.appendChild(og);
+      });
+      if (chosen[agent] && chosen[agent].voice) sel.value = chosen[agent].voice;
+      const speedEl = document.getElementById(`kokoroSpeed-${agent}`);
+      if (speedEl) speedEl.value = chosen[agent] && chosen[agent].speed ? String(chosen[agent].speed) : "1";
+    });
+  }
+
+  function collectKokoroVoices() {
+    const out = {};
+    document.querySelectorAll(".kokoro-voice-select").forEach((sel) => {
+      const agent = sel.dataset.agent;
+      const speedEl = document.getElementById(`kokoroSpeed-${agent}`);
+      out[agent] = { voice: sel.value, speed: speedEl ? Number(speedEl.value) || 1 : 1 };
+    });
+    return out;
+  }
+
   function collectLiveVoices() {
     const out = {};
     document.querySelectorAll(".live-voice-select").forEach((sel) => {
@@ -1644,7 +1689,8 @@
   document.querySelectorAll(".btn-voice-preview").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const agent = btn.dataset.agent;
-      const choice = collectLiveVoices()[agent] || {};
+      const engine = btn.dataset.engine || "live";
+      const choice = (engine === "kokoro" ? collectKokoroVoices() : collectLiveVoices())[agent] || {};
       const original = btn.textContent;
       btn.disabled = true;
       btn.textContent = "Bezig...";
@@ -1652,7 +1698,13 @@
         const resp = await fetch("/api/voice_preview", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ agent, voice: choice.voice, style: choice.style || null }),
+          body: JSON.stringify({
+            agent,
+            engine,
+            voice: choice.voice,
+            style: choice.style || null,
+            speed: choice.speed || null,
+          }),
         });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const blob = await resp.blob();
@@ -1725,6 +1777,8 @@
     if (selectVoiceEngine) selectVoiceEngine.value = s.voice_engine || "live";
     if (selectAvatarEngine) selectAvatarEngine.value = s.avatar_engine || "live";
     renderLiveVoicePickers(s);
+    renderKokoroPickers(s);
+    syncVoicePickerVisibility();
 
     const g = providers.gemini || {};
     geminiMode.value = toModeOption(g);
@@ -1811,6 +1865,7 @@
       voice_engine: selectVoiceEngine ? selectVoiceEngine.value : undefined,
       avatar_engine: selectAvatarEngine ? selectAvatarEngine.value : undefined,
       gemini_voices: collectLiveVoices(),
+      kokoro_voices: collectKokoroVoices(),
       scenario: modalScenarioSelect ? modalScenarioSelect.value : state.scenario,
       tts: {
         language: selectTtsLanguage.value,
@@ -1933,6 +1988,10 @@
         handleAudioChunk(data);
         break;
 
+      case "director_state":
+        renderDirectorState(data);
+        break;
+
       case "audio_end":
         handleAudioEnd(data);
         break;
@@ -2034,7 +2093,20 @@
   function submitUserMessage(textOverride = null, forceAutoRound = null) {
     ensureAudioGraph();
     const text = (textOverride !== null ? textOverride : messageInput.value).trim();
+    if (director.active && !text) {
+      directorAdvance();
+      return;
+    }
     if (!text) return;
+
+    if (director.active) {
+      // Director Mode: jouw (live gesproken) regel komt in de chat, de reactie is vooraf gerenderd.
+      sendPayload({ action: "user_message", text, auto_round: false });
+      messageInput.value = "";
+      autoResizeInput();
+      directorAdvance(text);
+      return;
+    }
 
     const shouldAutoRound = forceAutoRound !== null ? forceAutoRound : state.autoFlow;
     if (shouldAutoRound && (state.isBusy || state.currentSpeechTurnId)) {
@@ -2159,6 +2231,237 @@
       cavemanPill.setAttribute("aria-expanded", "false");
     }
   });
+
+  // =========================================================================
+  // Director Mode: vooraf gerenderde clips, instant afgespeeld op jouw cue
+  // =========================================================================
+  const directorModal = document.getElementById("directorModal");
+  const directorScriptEl = document.getElementById("directorScript");
+  const directorVoiceEl = document.getElementById("directorVoice");
+  const directorLinesEl = document.getElementById("directorLines");
+  const directorMessageEl = document.getElementById("directorMessage");
+  const directorPrompter = document.getElementById("directorPrompter");
+  const directorPrompterText = document.getElementById("directorPrompterText");
+
+  const director = {
+    state: null,
+    active: false,
+    pointer: 0,
+    blobs: {},
+    playing: false,
+    currentSpeaker: null,
+  };
+
+  function speakerLabel(id) {
+    if (id === "user") return "Jij";
+    const p = state.participantsById[id];
+    return p ? p.name : id;
+  }
+
+  function renderDirectorState(data) {
+    director.state = data;
+    const script = data.script;
+    if (directorScriptEl && !directorScriptEl.value.trim()) {
+      directorScriptEl.value = (script && script.raw) || data.default_script || "";
+    }
+    if (data.message) directorMessageEl.textContent = data.message;
+    else if (data.rendering) directorMessageEl.textContent = "Bezig met renderen...";
+    directorLinesEl.innerHTML = "";
+    if (!script) return;
+    script.lines.forEach((line) => {
+      const li = document.createElement("li");
+      li.dataset.status = line.speaker === "user" ? "user" : line.status;
+      const meta =
+        line.speaker === "user"
+          ? "jij, live"
+          : `${line.status}${line.kind ? " · " + (line.kind === "lipsync" ? "echte lip-sync" : "praat-loop") : ""}${
+              line.duration ? " · " + line.duration.toFixed(1) + "s" : ""
+            }${line.error ? " · " + line.error : ""}`;
+      li.innerHTML = `<strong></strong> <span class="dl-text"></span><span class="dl-meta"></span>`;
+      li.querySelector("strong").textContent = speakerLabel(line.speaker) + ":";
+      li.querySelector(".dl-text").textContent = line.text;
+      li.querySelector(".dl-meta").textContent = `(${meta})`;
+      directorLinesEl.appendChild(li);
+    });
+  }
+
+  async function openDirector() {
+    directorModal.classList.remove("hidden");
+    try {
+      const resp = await fetch("/api/director");
+      renderDirectorState(await resp.json());
+    } catch {
+      directorMessageEl.textContent = "Kon Director-status niet laden.";
+    }
+  }
+
+  document.getElementById("btnDirector").addEventListener("click", openDirector);
+  document.getElementById("btnCloseDirector").addEventListener("click", () => directorModal.classList.add("hidden"));
+
+  document.getElementById("btnDirectorRender").addEventListener("click", async () => {
+    directorMessageEl.textContent = "Renderen gestart...";
+    try {
+      const resp = await fetch("/api/director/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ script: directorScriptEl.value, voice: directorVoiceEl.value }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      renderDirectorState(data);
+    } catch (err) {
+      directorMessageEl.textContent = `Renderen mislukt: ${err.message}`;
+    }
+  });
+
+  document.getElementById("btnDirectorStart").addEventListener("click", startDirector);
+
+  async function startDirector() {
+    const script = director.state && director.state.script;
+    if (!script || !script.lines.some((l) => l.speaker !== "user" && l.status === "ready")) {
+      showToast("Render eerst de clips.", "warning");
+      return;
+    }
+    directorMessageEl.textContent = "Clips voorladen...";
+    Object.values(director.blobs).forEach((u) => URL.revokeObjectURL(u));
+    director.blobs = {};
+    await Promise.all(
+      script.lines
+        .filter((l) => l.speaker !== "user" && l.status === "ready" && l.url)
+        .map(async (l) => {
+          const resp = await fetch(`${l.url}?v=${script.rendered_at || 0}`);
+          director.blobs[l.index] = URL.createObjectURL(await resp.blob());
+        })
+    );
+    stopAllMedia();
+    director.active = true;
+    director.pointer = 0;
+    director.playing = false;
+    directorModal.classList.add("hidden");
+    directorPrompter.classList.remove("hidden");
+    ensureAudioGraph();
+    updatePrompter();
+    showToast("Director Mode actief: zeg je regel, de reactie start direct.", "info");
+  }
+
+  function stopDirector() {
+    if (!director.active) return;
+    stopDirectorClip();
+    director.active = false;
+    directorPrompter.classList.add("hidden");
+    showToast("Director Mode gestopt.", "info");
+  }
+
+  function updatePrompter() {
+    const lines = (director.state && director.state.script && director.state.script.lines) || [];
+    const next = lines[director.pointer];
+    if (!next) {
+      directorPrompterText.textContent = "Einde van het script. Esc = stoppen.";
+    } else if (next.speaker === "user") {
+      directorPrompterText.textContent = `Jouw regel: "${next.text}"`;
+    } else {
+      directorPrompterText.textContent = `Volgende: ${speakerLabel(next.speaker)} (Enter / →)`;
+    }
+  }
+
+  function stopDirectorClip() {
+    if (director.currentSpeaker) {
+      const v = avatarStage.getVideoElement(director.currentSpeaker);
+      if (v) {
+        v.onended = null;
+        v.onplaying = null;
+      }
+      avatarStage.stopVideo(director.currentSpeaker);
+      setTilePhase(director.currentSpeaker, "idle");
+    }
+    director.currentSpeaker = null;
+    director.playing = false;
+  }
+
+  function directorAdvance(spokenText = null) {
+    if (!director.active || director.playing) return;
+    const lines = director.state.script.lines;
+    // Sla jouw eigen regel(s) over (die zeg je live) en speel het volgende AI-blok.
+    let addedUser = false;
+    while (lines[director.pointer] && lines[director.pointer].speaker === "user") {
+      if (!spokenText && !addedUser) {
+        sendPayload({ action: "user_message", text: lines[director.pointer].text, auto_round: false });
+        addedUser = true;
+      }
+      director.pointer += 1;
+    }
+    playDirectorLine();
+  }
+
+  function playDirectorLine() {
+    const lines = director.state.script.lines;
+    const line = lines[director.pointer];
+    if (!line || line.speaker === "user") {
+      director.playing = false;
+      updatePrompter();
+      // Microfoon weer aanzetten voor jouw volgende regel.
+      if (state.micModeActive) {
+        state.sttPausedForAgents = false;
+        setTimeout(() => startRecognitionInstance(), 200);
+      }
+      return;
+    }
+    const src = director.blobs[line.index];
+    director.pointer += 1;
+    if (!src) {
+      playDirectorLine();
+      return;
+    }
+    const videoEl = avatarStage.getVideoElement(line.speaker);
+    if (!videoEl) return;
+    director.playing = true;
+    director.currentSpeaker = line.speaker;
+    videoEl.muted = state.ttsMuted;
+    videoEl.src = src;
+    videoEl.onplaying = () => {
+      avatarStage.setVideoMode(line.speaker, true);
+      setTilePhase(line.speaker, "speaking", speakerLabel(line.speaker));
+      updateTileCaption(line.speaker, line.text);
+    };
+    videoEl.onended = () => {
+      avatarStage.stopVideo(line.speaker);
+      setTilePhase(line.speaker, "idle");
+      director.currentSpeaker = null;
+      playDirectorLine();
+    };
+    videoEl.play().catch(() => {
+      director.playing = false;
+      showToast("Browser blokkeerde afspelen: klik één keer op de pagina.", "warning");
+    });
+    const now = new Date();
+    appendMessage({
+      id: `director-${line.index}-${Date.now()}`,
+      speaker: line.speaker,
+      speaker_name: speakerLabel(line.speaker),
+      text: line.text,
+      mode: "director",
+      time_display: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+    });
+    updatePrompter();
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (!director.active) return;
+    const target = event.target;
+    const isTyping = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      stopDirector();
+    } else if (!isTyping && (event.key === "Enter" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      directorAdvance();
+    } else if (!isTyping && event.code === "Space" && director.playing) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      stopDirectorClip();
+      updatePrompter();
+    }
+  }, true);
 
   // Start applicatie
   initPreferences();

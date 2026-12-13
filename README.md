@@ -42,9 +42,26 @@ jouw stem (Web Speech, 1,1 s stilte) ─► backend-orchestrator (strikte beurte
    browser meldt `speech_done` zodra het laatste blok is uitgespeeld ─► volgende spreker
 ```
 
+Andere stem-engines (Opties → Stem-engine): **Kokoro-82M** (lokaal op je Mac, onbeperkt, Amerikaans Engels, per personage een stem + tempo, bv. `am_onyx` @ 0.88 voor Jason en `af_bella` @ 1.03 voor Lucia), Gemini TTS of edge-tts.
+
 Automatische terugval als Gemini Live faalt: **tekstmodel** (Gemini API gestreamd, of je lokale `claude` CLI met Haiku) → eerste zin meteen naar **Gemini TTS**. Is dat niet beschikbaar, dan gaat het naar **edge-tts**. Als laatste vangnet is er de **simulatie**.
 
 > Let op: de gewone Gemini TTS-modellen staan op de gratis tier maar ongeveer **10 verzoeken per dag per model** toe. Daarom is Gemini Live (zonder die daglimiet) de standaard.
+
+## Director Mode (voor je opname)
+
+Knop **Director** in de toolbar:
+1. Schrijf een kort script, één regel per beurt: `YOU: ...`, `JASON: ...`, `LUCIA: ...`. Een voorbeeld staat al klaar.
+2. Klik op **Render clips**. Per AI-regel wordt de exacte tekst ingesproken (Gemini TTS, met Kokoro als terugval) en een video gemaakt:
+   - **met de Colab-worker** ([`colab/director_lipsync_worker.ipynb`](colab/director_lipsync_worker.ipynb), LatentSync 1.5 op een gratis T4): **echte lip-sync** bovenop de praat-loop (Veo) of het portret;
+   - zonder worker: lokaal de praat-loop met de stem eronder.
+3. **Start opname**: bovenaan verschijnt een autocue met jouw volgende regel. Zeg hem live (microfoon) of druk op **Enter / →**. De reactie van Jason/Lucia start direct (<0,3s), want alles staat al in je browser. **Spatie** stopt de huidige clip, **Esc** sluit Director Mode af.
+
+Clips worden lokaal bewaard in `director_cache/` (niet in Git). Opnieuw renderen slaat regels over die niet veranderd zijn.
+
+### Colab-worker starten
+
+Open het notebook in Colab via <https://colab.research.google.com/github/djrien-ai/roundtable/blob/main/colab/director_lipsync_worker.ipynb>, kies **T4 GPU** en doe **Runtime → Run all**. Plak de geprinte `https://….trycloudflare.com` URL bij **Opties → AVATAR_WORKER_URL** en sla op. De Avatar-engine mag op **Live** blijven staan: Director Mode gebruikt de worker automatisch.
 
 ## Stemmen kiezen
 
@@ -83,4 +100,4 @@ Alle lokale instellingen (`config.local.json`) en sleutels (`.env`) staan in `.g
 
 ## Legacy: Colab Wav2Lip GPU-worker
 
-[`colab/avatar_gpu_worker.ipynb`](colab/avatar_gpu_worker.ipynb) werkt nog steeds. Zet in Opties de **Avatar-engine** op *Colab Wav2Lip (legacy)* en vul de tunnel-URL in. Reken wel op 20 s of meer per beurt.
+[`colab/avatar_gpu_worker.ipynb`](colab/avatar_gpu_worker.ipynb) (Wav2Lip, live per beurt) werkt nog steeds. Zet in Opties de **Avatar-engine** op *Colab Wav2Lip (legacy)* en vul de tunnel-URL in. Reken wel op 20 s of meer per beurt.

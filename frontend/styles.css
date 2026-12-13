@@ -1678,3 +1678,46 @@ body {
     display: none;
   }
 }
+
+/* Director Mode */
+.director-prompter {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  max-width: min(860px, 92vw);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(17, 24, 39, 0.88);
+  color: #f9fafb;
+  font-size: 0.95rem;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+.director-prompter-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #dc2626;
+}
+.director-prompter-hint {
+  font-size: 0.72rem;
+  opacity: 0.65;
+  white-space: nowrap;
+}
+.director-lines {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 0.8rem;
+  display: grid;
+  gap: 4px;
+}
+.director-lines li[data-status="ready"]::marker { color: #10b981; }
+.director-lines li[data-status="rendering"]::marker { color: #f59e0b; }
+.director-lines li[data-status="error"]::marker { color: #ef4444; }
+.director-lines .dl-meta { opacity: 0.6; margin-left: 6px; }

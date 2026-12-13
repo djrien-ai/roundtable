@@ -15,6 +15,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 from backend.avatar_bridge import resolve_local_media_path
+from backend.director import CACHE_DIR as DIRECTOR_CACHE_DIR, DirectorService
 from backend.orchestrator import AVATARS_DIR, PanelOrchestrator, TurnBusyError
 from backend.tts import NeuralTTSService, TTSUnavailableError
 
@@ -37,6 +38,8 @@ app = FastAPI(
 )
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+DIRECTOR_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/director_media", StaticFiles(directory=str(DIRECTOR_CACHE_DIR)), name="director_media")
 
 tts_service = NeuralTTSService()
 orchestrator = PanelOrchestrator(tts_service=tts_service)
@@ -48,6 +51,7 @@ class SettingsPayload(BaseModel):
     voice_engine: str | None = None
     avatar_engine: str | None = None
     gemini_voices: dict[str, dict[str, str]] | None = None
+    kokoro_voices: dict[str, dict[str, Any]] | None = None
     tts: dict[str, Any] | None = None
     providers: dict[str, dict[str, Any]] | None = None
     gemini_api_key: str | None = None
@@ -56,10 +60,17 @@ class SettingsPayload(BaseModel):
     claude_oauth_token: str | None = None
 
 
+class DirectorRenderPayload(BaseModel):
+    script: str
+    voice: str = "auto"  # auto (Gemini TTS -> Kokoro) | kokoro
+
+
 class VoicePreviewPayload(BaseModel):
     agent: str
     voice: str | None = None
     style: str | None = None
+    engine: str | None = None
+    speed: float | None = None
 
 
 class AvatarTestPayload(BaseModel):
@@ -106,6 +117,7 @@ class ConnectionManager:
 
 
 manager = ConnectionManager()
+director = DirectorService(orchestrator)
 active_turn_task: asyncio.Task[Any] | None = None
 
 
@@ -224,11 +236,27 @@ async def update_settings(payload: SettingsPayload) -> dict[str, Any]:
     return {"status": "ok", "settings": updated}
 
 
+@app.get("/api/director")
+async def director_state() -> dict[str, Any]:
+    return director.state()
+
+
+@app.post("/api/director/render")
+async def director_render(payload: DirectorRenderPayload) -> dict[str, Any]:
+    try:
+        director.start_render(payload.script, manager.broadcast, voice=payload.voice)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return director.state()
+
+
 @app.post("/api/voice_preview")
 async def voice_preview(payload: VoicePreviewPayload) -> Response:
     """Korte stemproef via Gemini Live (WAV), voor de stemkiezer in Instellingen."""
     try:
-        wav = await orchestrator.preview_voice(payload.agent, payload.voice, payload.style)
+        wav = await orchestrator.preview_voice(
+            payload.agent, payload.voice, payload.style, engine=payload.engine, speed=payload.speed
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001

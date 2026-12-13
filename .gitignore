@@ -23,3 +23,7 @@ Thumbs.db
 # Editors & IDEs
 .vscode/
 .idea/
+
+# Lokale modelbestanden (Kokoro) & Director Mode cache
+models/
+director_cache/

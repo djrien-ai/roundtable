@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,9 +20,11 @@ import re
 import time
 from typing import Any
 import uuid
+import wave
 
 from backend.avatar_bridge import AvatarWorkerClient, save_local_audio
 from backend.gemini_live import GeminiLiveUnavailable, GeminiLiveVoice
+from backend.kokoro_tts import KOKORO_VOICE_CATALOG, KokoroTTSService
 from backend.gemini_tts import (
     DEFAULT_GEMINI_TTS_MODEL,
     GEMINI_VOICE_CATALOG,
@@ -57,7 +60,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 AVATARS_DIR = BASE_DIR / "frontend" / "assets" / "avatars"
 
 
-VOICE_ENGINES = ("live", "gemini", "edge")
+VOICE_ENGINES = ("live", "kokoro", "gemini", "edge")
 AVATAR_ENGINES = ("live", "colab")
 
 # Zinseinde gevolgd door witruimte; korte stukjes ("Mr.", "Yo.") worden niet los gesplitst.
@@ -110,6 +113,8 @@ class PanelOrchestrator:
         self.avatar_engine: str = loaded.get("avatar_engine") or "live"
         self.gemini_tts_model: str = loaded.get("gemini_tts_model") or DEFAULT_GEMINI_TTS_MODEL
         self.gemini_voice_overrides: dict[str, str] = dict(loaded.get("gemini_voices") or {})
+        self.kokoro = KokoroTTSService()
+        self.kokoro_overrides: dict[str, str] = dict(loaded.get("kokoro_voices") or {})
 
         self._mock_provider = MockLLMProvider(
             language=self.tts_settings["language"],
@@ -293,6 +298,8 @@ class PanelOrchestrator:
 
     @property
     def effective_voice_engine(self) -> str:
+        if self.voice_engine == "kokoro" and self.kokoro.is_installed():
+            return "kokoro"
         if self.voice_engine in ("live", "gemini") and self.gemini_tts.api_key():
             return self.voice_engine
         return "edge"
@@ -315,6 +322,12 @@ class PanelOrchestrator:
                 for agent_id in self.agents
             },
             "gemini_voice_catalog": GEMINI_VOICE_CATALOG,
+            "kokoro_installed": self.kokoro.is_installed(),
+            "kokoro_voice_catalog": KOKORO_VOICE_CATALOG,
+            "kokoro_voices": {
+                agent_id: dict(zip(("voice", "speed"), self.kokoro.resolve(agent_id, self.kokoro_overrides)))
+                for agent_id in self.agents
+            },
             "gemini_tts_model": self.gemini_tts_model,
             "scenario": self.scenario,
             "panel_mode": self.get_panel_mode(),
@@ -345,6 +358,18 @@ class PanelOrchestrator:
             self.voice_engine = str(updates["voice_engine"])
         if updates.get("avatar_engine") in AVATAR_ENGINES:
             self.avatar_engine = str(updates["avatar_engine"])
+        kokoro_updates = updates.get("kokoro_voices")
+        if isinstance(kokoro_updates, dict):
+            for agent_id, choice in kokoro_updates.items():
+                if agent_id not in self.agents or not isinstance(choice, dict):
+                    continue
+                if str(choice.get("voice") or "").strip():
+                    self.kokoro_overrides[f"{agent_id}_voice"] = str(choice["voice"]).strip()
+                try:
+                    speed = float(choice.get("speed"))
+                    self.kokoro_overrides[f"{agent_id}_speed"] = str(max(0.5, min(2.0, speed)))
+                except (TypeError, ValueError):
+                    pass
         voice_updates = updates.get("gemini_voices")
         if isinstance(voice_updates, dict):
             for agent_id, choice in voice_updates.items():
@@ -440,6 +465,7 @@ class PanelOrchestrator:
                     "avatar_engine": self.avatar_engine,
                     "gemini_tts_model": self.gemini_tts_model,
                     "gemini_voices": self.gemini_voice_overrides,
+                    "kokoro_voices": self.kokoro_overrides,
                 },
             )
 
@@ -872,7 +898,17 @@ class PanelOrchestrator:
                     continue
 
                 had_audio = False
-                if self.voice_engine == "gemini" and self.gemini_tts.is_available():
+                if self.effective_voice_engine == "kokoro":
+                    k_voice, k_speed = self.kokoro.resolve(agent_id, self.kokoro_overrides)
+                    try:
+                        pcm = await self.kokoro.synthesize_pcm(text, k_voice, k_speed)
+                        had_audio = True
+                        await send_chunk("pcm_s16le", pcm, len(pcm) / (2 * PCM_SAMPLE_RATE), PCM_SAMPLE_RATE)
+                    except Exception as exc:  # noqa: BLE001
+                        if not gemini_notice_sent:
+                            gemini_notice_sent = True
+                            await emit({"type": "notice", "level": "warning", "message": f"Kokoro faalde: {exc}"})
+                if not had_audio and self.voice_engine == "gemini" and self.gemini_tts.is_available():
                     voice, style = self.gemini_tts.resolve_voice(
                         agent_id, self.scenario, self.gemini_voice_overrides
                     )
@@ -1075,13 +1111,31 @@ class PanelOrchestrator:
             self._pending_speech_turn_id = None
         return entry
 
-    async def preview_voice(self, agent_id: str, voice: str | None = None, style: str | None = None) -> bytes:
+    async def preview_voice(
+        self,
+        agent_id: str,
+        voice: str | None = None,
+        style: str | None = None,
+        engine: str | None = None,
+        speed: float | None = None,
+    ) -> bytes:
         """Laat een panellid één korte zin zeggen via Gemini Live en geeft een WAV terug."""
-        import io
-        import wave
-
         if agent_id not in self.agents:
             raise ValueError(f"Onbekende deelnemer: {agent_id}")
+        if engine == "kokoro":
+            k_voice, k_speed = self.kokoro.resolve(agent_id, self.kokoro_overrides)
+            sample = {
+                "gemini": "Look, man... that's a whole lotta heat for one night. We wait, we watch, then we move.",
+                "claude": "Oh, come on, Jase! This is the score we've been waiting for, and you wanna sit on it?",
+            }.get(agent_id, "Alright, here's the plan. We keep it simple and we keep it quiet.")
+            pcm = await self.kokoro.synthesize_pcm(sample, voice or k_voice, float(speed or k_speed))
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(PCM_SAMPLE_RATE)
+                wav.writeframes(pcm)
+            return buf.getvalue()
         default_voice, default_style = self.gemini_tts.resolve_voice(
             agent_id, self.scenario, self.gemini_voice_overrides
         )

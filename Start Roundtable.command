@@ -27,12 +27,23 @@ if [ "$(cat .venv/.requirements.sha 2>/dev/null)" != "$REQ_HASH" ]; then
   .venv/bin/python -m pip install -q -r requirements.txt && echo "$REQ_HASH" > .venv/.requirements.sha
 fi
 
-# 3) Waarschuwen als de gratis Gemini-key ontbreekt (stemmen vallen dan terug op edge-tts).
+# 3) Kokoro-82M stemmodel (eenmalig ~350 MB, lokaal, gratis).
+mkdir -p models/kokoro
+for f in kokoro-v1.0.onnx voices-v1.0.bin; do
+  if [ ! -s "models/kokoro/$f" ]; then
+    echo "Kokoro-stemmodel downloaden: $f ..."
+    curl -fL --progress-bar -o "models/kokoro/$f.part" \
+      "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/$f" \
+      && mv "models/kokoro/$f.part" "models/kokoro/$f"
+  fi
+done
+
+# 4) Waarschuwen als de gratis Gemini-key ontbreekt (stemmen vallen dan terug op edge-tts).
 if ! grep -qE '^GEMINI_API_KEY=.+' .env 2>/dev/null; then
   echo ""
   echo "Let op: geen GEMINI_API_KEY in .env. Maak er gratis een aan op https://aistudio.google.com/apikey"
   echo ""
 fi
 
-# 4) Starten (opent de browser vanzelf). Venster sluiten of Ctrl+C = server stoppen.
+# 5) Starten (opent de browser vanzelf). Venster sluiten of Ctrl+C = server stoppen.
 exec .venv/bin/python run.py
