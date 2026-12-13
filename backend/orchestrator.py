@@ -358,6 +358,7 @@ class PanelOrchestrator:
 
     def get_state(self) -> dict[str, Any]:
         avatar_assets = self.get_avatar_assets()
+        idle_urls = self.avatar_bridge.get_cached_idle_urls(tuple(self.agents.keys()))
         participants = [
             {
                 "id": "user",
@@ -368,6 +369,7 @@ class PanelOrchestrator:
                 "model": "",
                 "enabled": True,
                 "avatar_url": "",
+                "idle_video_url": "",
             }
         ]
         for agent_id, cfg in self.agents.items():
@@ -384,6 +386,7 @@ class PanelOrchestrator:
                     "model": pcfg.model,
                     "enabled": cfg.enabled,
                     "avatar_url": avatar_assets.get(agent_id, {}).get("url", ""),
+                    "idle_video_url": idle_urls.get(agent_id, ""),
                 }
             )
 

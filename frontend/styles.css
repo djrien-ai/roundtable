@@ -443,6 +443,7 @@ body {
 
 .avatar-portrait,
 .webcam-video,
+.idle-video,
 .colab-video {
   position: absolute;
   inset: 0;
@@ -452,13 +453,34 @@ body {
   object-fit: cover;
 }
 
+.avatar-portrait.avatar-alive {
+  animation: portrait-breathe 6.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes portrait-breathe {
+  0%, 100% { transform: scale(1.01) translate3d(0, 0, 0); }
+  50% { transform: scale(1.024) translate3d(0, -2px, 0); }
+}
+
 .webcam-video {
   transform: scaleX(-1);
 }
 
+.idle-video {
+  z-index: 1;
+}
+
 .colab-video {
   z-index: 2;
-  background: #0e1017;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease-out;
+  background: transparent;
+}
+
+.colab-video.is-visible {
+  opacity: 1;
 }
 
 .voice-visualizer {

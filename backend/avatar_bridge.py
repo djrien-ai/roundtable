@@ -25,11 +25,11 @@ MAX_LOCAL_MEDIA_AGE_S = 900  # 15 minuten
 
 
 def cleanup_local_media() -> None:
-    """Ruimt oude lokale MP4/MP3 media-bestanden automatisch op."""
+    """Ruimt oude lokale tijdelijke MP4/MP3 media-bestanden op (behoudt `idle_*.mp4` loops)."""
     LOCAL_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
     now = time.time()
     files = sorted(
-        (p for p in LOCAL_MEDIA_DIR.iterdir() if p.is_file()),
+        (p for p in LOCAL_MEDIA_DIR.iterdir() if p.is_file() and not p.name.startswith("idle_")),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
@@ -98,6 +98,45 @@ class AvatarWorkerClient:
             "User-Agent": "Roundtable/4.1",
             "Bypass-Tunnel-Reminder": "true",
         }
+
+    def get_cached_idle_urls(self, agent_ids: tuple[str, ...] = ("gemini", "claude", "custom")) -> dict[str, str]:
+        """Geeft lokale `/api/avatar_media/idle_{id}.mp4` URL's voor reeds gesyncte idle-loops."""
+        urls: dict[str, str] = {}
+        for aid in agent_ids:
+            path = LOCAL_MEDIA_DIR / f"idle_{aid}.mp4"
+            if path.exists() and path.stat().st_size > 4096:
+                urls[aid] = f"/api/avatar_media/idle_{aid}.mp4?v={int(path.stat().st_mtime)}"
+        return urls
+
+    async def sync_idle_videos(
+        self,
+        agent_ids: tuple[str, ...] = ("gemini", "claude", "custom"),
+    ) -> dict[str, str]:
+        """Downloadt de levende idle-loops (knipperen/ademen) van Colab naar lokale opslag."""
+        if not self.is_configured():
+            return {}
+
+        LOCAL_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+        synced: dict[str, str] = {}
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            for aid in agent_ids:
+                url = f"{self.url}/idle/{aid}.mp4"
+                try:
+                    resp = await client.get(
+                        url,
+                        headers={
+                            "User-Agent": "Roundtable/4.2",
+                            "Bypass-Tunnel-Reminder": "true",
+                        },
+                    )
+                    ctype = resp.headers.get("content-type", "").lower()
+                    if resp.status_code == 200 and "text/html" not in ctype and len(resp.content) > 4096:
+                        out_path = LOCAL_MEDIA_DIR / f"idle_{aid}.mp4"
+                        out_path.write_bytes(resp.content)
+                        synced[aid] = f"/api/avatar_media/idle_{aid}.mp4?v={int(out_path.stat().st_mtime)}"
+                except Exception:
+                    continue
+        return synced
 
     async def check_health(self, url_override: str | None = None) -> dict[str, Any]:
         target_url = self._normalize_url(url_override) if url_override is not None else self.url

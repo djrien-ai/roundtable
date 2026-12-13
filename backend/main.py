@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -20,10 +21,19 @@ from backend.tts import NeuralTTSService, TTSUnavailableError
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # Synchroniseer bij opstart direct de levende Colab idle-loops (knipperen/ademen) op de achtergrond
+    if orchestrator.avatar_bridge.is_configured():
+        asyncio.create_task(_sync_idle_loops_and_broadcast())
+    yield
+
+
 app = FastAPI(
     title="Roundtable",
-    description="Teams-stijl AI-discussiepanel met live webcam, MuseTalk Colab GPU-bridge, fotorealistische lokale fallback, neurale edge-tts stemmen, Auto-Flow & Barge-in.",
-    version="4.0.0",
+    description="Teams-stijl AI-discussiepanel met live webcam, warm-in-VRAM Wav2Lip-GAN Colab worker, levende idle-loops, neurale edge-tts stemmen, Auto-Flow & Barge-in.",
+    version="4.2.0",
+    lifespan=_lifespan,
 )
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
@@ -117,6 +127,17 @@ async def _cancel_active_turn() -> None:
     active_turn_task = None
 
 
+async def _sync_idle_loops_and_broadcast() -> dict[str, str]:
+    """Haalt de knipperende/bewegende idle-loops van Colab binnen en ververst verbonden clients."""
+    if not orchestrator.avatar_bridge.is_configured():
+        return {}
+    synced = await orchestrator.avatar_bridge.sync_idle_videos(tuple(orchestrator.agents.keys()))
+    if synced:
+        print(f"[AVATAR] Levende Colab idle-loops gesynchroniseerd: {list(synced.keys())}", flush=True)
+        await manager.broadcast(orchestrator.get_state())
+    return synced
+
+
 @app.get("/")
 async def serve_index() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "index.html")
@@ -188,6 +209,8 @@ async def update_settings(payload: SettingsPayload) -> dict[str, Any]:
     updates = payload.model_dump(exclude_none=True)
     updated = orchestrator.update_settings(updates, persist=True)
     await manager.broadcast(orchestrator.get_state())
+    if orchestrator.avatar_bridge.is_configured():
+        asyncio.create_task(_sync_idle_loops_and_broadcast())
     return {"status": "ok", "settings": updated}
 
 
@@ -203,7 +226,10 @@ async def serve_proxied_avatar_media(clip_name: str) -> FileResponse:
 
 @app.post("/api/avatar-worker/test")
 async def test_avatar_worker(payload: AvatarTestPayload) -> dict[str, Any]:
-    return await orchestrator.avatar_bridge.check_health(url_override=payload.url)
+    res = await orchestrator.avatar_bridge.check_health(url_override=payload.url)
+    if res.get("ok") and not payload.url:
+        asyncio.create_task(_sync_idle_loops_and_broadcast())
+    return res
 
 
 @app.get("/api/tts/voices")

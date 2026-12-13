@@ -25,8 +25,10 @@
       this.canvas = document.getElementById(`viz-${speakerId}`);
       this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
       this.portraitEl = document.getElementById(`portrait-${speakerId}`);
+      this.idleVideoEl = document.getElementById(`idle-${speakerId}`);
       this.videoEl = document.getElementById(`video-${speakerId}`);
       this.streamBadgeEl = document.getElementById(`stream-badge-${speakerId}`);
+      this.currentIdleUrl = "";
 
       this.isPlaying = false;
       this.audioLevel = 0;
@@ -39,6 +41,29 @@
       if (this.portraitEl && url) {
         this.portraitEl.src = url;
       }
+    }
+
+    setIdleVideoUrl(url) {
+      if (!this.idleVideoEl) return;
+      if (!url) {
+        this.currentIdleUrl = "";
+        this.idleVideoEl.pause();
+        this.idleVideoEl.removeAttribute("src");
+        this.idleVideoEl.classList.add("hidden");
+        return;
+      }
+      if (this.currentIdleUrl === url) return;
+      this.currentIdleUrl = url;
+      this.idleVideoEl.src = url;
+      this.idleVideoEl.muted = true;
+      this.idleVideoEl.loop = true;
+      this.idleVideoEl.onplaying = () => {
+        this.idleVideoEl.classList.remove("hidden");
+      };
+      this.idleVideoEl.onerror = () => {
+        this.idleVideoEl.classList.add("hidden");
+      };
+      this.idleVideoEl.play().catch(() => {});
     }
 
     setPlaying(active) {
@@ -57,7 +82,7 @@
     showVideoMode(active) {
       this.videoActive = Boolean(active);
       if (this.videoEl) {
-        this.videoEl.classList.toggle("hidden", !this.videoActive);
+        this.videoEl.classList.toggle("is-visible", this.videoActive);
       }
       if (this.streamBadgeEl) {
         this.streamBadgeEl.classList.toggle("hidden", !this.videoActive);
@@ -68,6 +93,7 @@
     }
 
     stopVideo() {
+      this.showVideoMode(false);
       if (this.videoEl) {
         this.videoEl.onplaying = null;
         this.videoEl.onended = null;
@@ -76,7 +102,6 @@
         this.videoEl.removeAttribute("src");
         this.videoEl.load();
       }
-      this.showVideoMode(false);
     }
 
     clearCanvas() {
@@ -181,6 +206,11 @@
     updatePortrait(speakerId, url) {
       const tile = this.tiles[speakerId];
       if (tile && url) tile.setPortraitUrl(url);
+    }
+
+    updateIdleVideo(speakerId, url) {
+      const tile = this.tiles[speakerId];
+      if (tile) tile.setIdleVideoUrl(url);
     }
 
     setPlaying(speakerId, isPlaying) {

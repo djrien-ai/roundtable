@@ -117,8 +117,9 @@
           <!-- 16:9 Video-tegel: Gemini (Fotorealistisch portret / Colab MuseTalk MP4) -->
           <article class="video-tile" data-speaker="gemini" id="card-gemini">
             <div class="tile-media">
-              <img class="avatar-portrait" id="portrait-gemini" src="/static/assets/avatars/gemini.jpg" alt="Portret van AI-deelnemer Gemini" />
-              <video class="colab-video hidden" id="video-gemini" playsinline crossorigin="anonymous"></video>
+              <img class="avatar-portrait avatar-alive" id="portrait-gemini" src="/static/assets/avatars/gemini.jpg" alt="Portret van AI-deelnemer Gemini" />
+              <video class="idle-video hidden" id="idle-gemini" autoplay loop muted playsinline></video>
+              <video class="colab-video" id="video-gemini" playsinline></video>
               <canvas class="voice-visualizer" id="viz-gemini" aria-hidden="true"></canvas>
             </div>
 
@@ -141,15 +142,16 @@
                 <span class="participant-name" id="name-gemini">Jason</span>
                 <span class="participant-role" id="role-gemini">· Vice City · Partner in Crime</span>
               </div>
-              <span class="stream-badge hidden" id="stream-badge-gemini">MuseTalk GPU</span>
+              <span class="stream-badge hidden" id="stream-badge-gemini">Wav2Lip GPU</span>
             </div>
           </article>
 
           <!-- 16:9 Video-tegel: Claude -->
           <article class="video-tile" data-speaker="claude" id="card-claude">
             <div class="tile-media">
-              <img class="avatar-portrait" id="portrait-claude" src="/static/assets/avatars/claude.jpg" alt="Portret van AI-deelnemer Claude" />
-              <video class="colab-video hidden" id="video-claude" playsinline crossorigin="anonymous"></video>
+              <img class="avatar-portrait avatar-alive" id="portrait-claude" src="/static/assets/avatars/claude.jpg" alt="Portret van AI-deelnemer Claude" />
+              <video class="idle-video hidden" id="idle-claude" autoplay loop muted playsinline></video>
+              <video class="colab-video" id="video-claude" playsinline></video>
               <canvas class="voice-visualizer" id="viz-claude" aria-hidden="true"></canvas>
             </div>
 
@@ -172,15 +174,16 @@
                 <span class="participant-name" id="name-claude">Lucia</span>
                 <span class="participant-role" id="role-claude">· Vice City · Mastermind</span>
               </div>
-              <span class="stream-badge hidden" id="stream-badge-claude">MuseTalk GPU</span>
+              <span class="stream-badge hidden" id="stream-badge-claude">Wav2Lip GPU</span>
             </div>
           </article>
 
           <!-- Optionele 4e 16:9 Video-tegel: 3e AI-deelnemer (ChatGPT / Ollama / Custom) -->
           <article class="video-tile hidden" data-speaker="custom" id="card-custom">
             <div class="tile-media">
-              <img class="avatar-portrait" id="portrait-custom" src="/static/assets/avatars/custom.jpg" alt="Portret van 3e AI-deelnemer" />
-              <video class="colab-video hidden" id="video-custom" playsinline crossorigin="anonymous"></video>
+              <img class="avatar-portrait avatar-alive" id="portrait-custom" src="/static/assets/avatars/custom.jpg" alt="Portret van 3e AI-deelnemer" />
+              <video class="idle-video hidden" id="idle-custom" autoplay loop muted playsinline></video>
+              <video class="colab-video" id="video-custom" playsinline></video>
               <canvas class="voice-visualizer" id="viz-custom" aria-hidden="true"></canvas>
             </div>
 
@@ -203,7 +206,7 @@
                 <span class="participant-name" id="name-custom">ChatGPT / Custom</span>
                 <span class="participant-role" id="role-custom">· Pragmatisch &amp; Synthese</span>
               </div>
-              <span class="stream-badge hidden" id="stream-badge-custom">MuseTalk GPU</span>
+              <span class="stream-badge hidden" id="stream-badge-custom">Wav2Lip GPU</span>
             </div>
           </article>
         </div>

@@ -1194,7 +1194,7 @@
     }
 
     const isColab = data.avatar_mode === "colab";
-    avatarModeBadge.textContent = isColab ? "Piste 1 · MuseTalk GPU" : "Piste 2 · Lokaal";
+    avatarModeBadge.textContent = isColab ? "Piste 1 · Wav2Lip GPU" : "Piste 2 · Lokaal";
     avatarModeBadge.classList.toggle("colab", isColab);
 
     let customActive = false;
@@ -1228,6 +1228,10 @@
           avatarStage.updatePortrait(p.id, p.avatar_url);
           const thumb = document.getElementById(`thumb-${p.id}`);
           if (thumb) thumb.src = p.avatar_url;
+        }
+
+        if (p.id !== "user") {
+          avatarStage.updateIdleVideo(p.id, p.idle_video_url || "");
         }
 
         if (p.id === "custom") {
