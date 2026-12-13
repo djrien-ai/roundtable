@@ -69,7 +69,7 @@ class PanelOrchestrator:
         loaded = self.config_store.load()
         self.provider_configs: dict[str, ProviderConfig] = loaded["providers"]
         self.avatar_bridge = AvatarWorkerClient(worker_url=loaded["avatar_worker_url"])
-        self.scenario: str = loaded.get("scenario", SCENARIO_STANDARD)
+        self.scenario: str = loaded.get("scenario", SCENARIO_GTA_VI)
         self.tts_settings: dict[str, Any] = loaded["tts"]
         self._sync_tts_voice_defaults()
 

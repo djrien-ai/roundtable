@@ -35,17 +35,17 @@
         <!-- Scenario / Persona Toggle -->
         <select
           id="scenarioSelect"
-          class="scenario-select"
+          class="scenario-select is-gta"
           aria-label="Kies gespreksscenario"
           title="Schakel tussen Standard AI en GTA VI Vice City (Jason &amp; Lucia)"
         >
           <option value="standard">Scenario: Standard AI (Dutch/English)</option>
-          <option value="gta_vi">Scenario: GTA VI - Vice City (Jason &amp; Lucia)</option>
+          <option value="gta_vi" selected>Scenario: GTA VI - Vice City (Jason &amp; Lucia)</option>
         </select>
 
         <div class="caveman-pill" id="cavemanPill" tabindex="0" role="button" aria-expanded="false">
           <span aria-hidden="true">⚡</span>
-          <span id="rulesPillLabel">Caveman-regels</span>
+          <span id="rulesPillLabel">Vice City RP</span>
           <div class="caveman-popover" id="cavemanPopover" role="tooltip">
             <div class="popover-title">Strikte panelregels</div>
             <ul id="cavemanRulesList">
@@ -124,7 +124,7 @@
 
             <div class="tile-top-bar">
               <div class="tile-badge-stack">
-                <span class="ai-badge ai-badge-gemini" id="ai-badge-gemini">AI · Gemini</span>
+                <span class="ai-badge ai-badge-gemini" id="ai-badge-gemini">AI · Jason (GTA VI)</span>
                 <span class="provider-tag tag-mock" id="mode-gemini">Simulatie</span>
               </div>
               <span class="speaking-pill">
@@ -138,8 +138,8 @@
             <div class="tile-bottom-bar">
               <div class="tile-nameplate">
                 <span class="mic-dot" aria-hidden="true"></span>
-                <span class="participant-name" id="name-gemini">Gemini</span>
-                <span class="participant-role" id="role-gemini">· Analytisch &amp; Architectuur</span>
+                <span class="participant-name" id="name-gemini">Jason</span>
+                <span class="participant-role" id="role-gemini">· Vice City · Partner in Crime</span>
               </div>
               <span class="stream-badge hidden" id="stream-badge-gemini">MuseTalk GPU</span>
             </div>
@@ -155,7 +155,7 @@
 
             <div class="tile-top-bar">
               <div class="tile-badge-stack">
-                <span class="ai-badge ai-badge-claude" id="ai-badge-claude">AI · Claude</span>
+                <span class="ai-badge ai-badge-claude" id="ai-badge-claude">AI · Lucia (GTA VI)</span>
                 <span class="provider-tag tag-mock" id="mode-claude">Simulatie</span>
               </div>
               <span class="speaking-pill">
@@ -169,8 +169,8 @@
             <div class="tile-bottom-bar">
               <div class="tile-nameplate">
                 <span class="mic-dot" aria-hidden="true"></span>
-                <span class="participant-name" id="name-claude">Claude</span>
-                <span class="participant-role" id="role-claude">· Kritisch &amp; Nuance</span>
+                <span class="participant-name" id="name-claude">Lucia</span>
+                <span class="participant-role" id="role-claude">· Vice City · Mastermind</span>
               </div>
               <span class="stream-badge hidden" id="stream-badge-claude">MuseTalk GPU</span>
             </div>
@@ -269,11 +269,11 @@
           <div class="toolbar-turns" role="group" aria-label="Beurtverdeling">
             <button type="button" class="btn-turn btn-turn-gemini" id="btnTurnGemini" data-target="gemini" title="Geef beurt aan Gemini / Jason">
               <span class="dot dot-gemini"></span>
-              <span id="btnTurnGeminiLabel">Gemini</span>
+              <span id="btnTurnGeminiLabel">Jason</span>
             </button>
             <button type="button" class="btn-turn btn-turn-claude" id="btnTurnClaude" data-target="claude" title="Geef beurt aan Claude / Lucia">
               <span class="dot dot-claude"></span>
-              <span id="btnTurnClaudeLabel">Claude</span>
+              <span id="btnTurnClaudeLabel">Lucia</span>
             </button>
             <button type="button" class="btn-turn btn-turn-custom hidden" id="btnTurnCustom" data-target="custom" title="Geef beurt aan 3e deelnemer">
               <span class="dot dot-custom"></span>
@@ -422,7 +422,7 @@
             <label class="field-label" for="modalScenarioSelect">Actief scenario</label>
             <select id="modalScenarioSelect">
               <option value="standard">Scenario: Standard AI (Dutch/English)</option>
-              <option value="gta_vi">Scenario: GTA VI - Vice City (Jason &amp; Lucia)</option>
+              <option value="gta_vi" selected>Scenario: GTA VI - Vice City (Jason &amp; Lucia)</option>
             </select>
           </div>
           <p class="field-hint">

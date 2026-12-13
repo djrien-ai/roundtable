@@ -66,15 +66,15 @@
     webcamStream: null,
     ttsMuted: false,
     autoFlow: true,
-    scenario: "standard",
+    scenario: "gta_vi",
 
     // Neurale TTS (edge-tts) + Web Audio API AnalyserNode lip-sync
-    ttsLanguage: "nl",
+    ttsLanguage: "en",
     ttsRateFactor: 1.05,
     ttsVoices: {
-      gemini: "nl-BE-ArnaudNeural",
-      claude: "nl-NL-FennaNeural",
-      custom: "nl-BE-DenaNeural",
+      gemini: "en-US-ChristopherNeural",
+      claude: "en-US-JennyNeural",
+      custom: "en-US-AriaNeural",
     },
     voiceCatalog: null,
     audioCtx: null,

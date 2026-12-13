@@ -54,7 +54,10 @@ class AvatarWorkerClient:
         endpoint = f"{target_url}/health"
         try:
             async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 8.0)) as client:
-                resp = await client.get(endpoint, headers={"Accept": "application/json"})
+                resp = await client.get(
+                    endpoint,
+                    headers={"Accept": "application/json", "Bypass-Tunnel-Reminder": "true"},
+                )
                 data = resp.json() if resp.content else {}
                 ok = resp.status_code == 200
                 return {
@@ -103,7 +106,11 @@ class AvatarWorkerClient:
             resp = await client.post(
                 endpoint,
                 json=payload,
-                headers={"Accept": "application/json", "User-Agent": "Roundtable/4.0"},
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": "Roundtable/4.0",
+                    "Bypass-Tunnel-Reminder": "true",
+                },
             )
             resp.raise_for_status()
             data = resp.json()

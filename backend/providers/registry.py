@@ -112,10 +112,17 @@ class LocalConfigStore:
         claude_oauth = os.getenv("CLAUDE_OAUTH_TOKEN", "").strip()
         openai_key = os.getenv("OPENAI_API_KEY", "").strip() or os.getenv("CUSTOM_API_KEY", "").strip()
 
+        gemini_cli = resolve_cli_binary("gemini")
+        claude_cli = resolve_cli_binary("claude")
+
+        # Prioriteit voor echte AI: 1) API-key/.env -> 2) lokaal ingelogde CLI -> 3) veilige mock-fallback
+        gemini_default_mode = "api" if (gemini_key or gemini_oauth) else ("cli" if gemini_cli else "mock")
+        claude_default_mode = "api" if (claude_key or claude_oauth) else ("cli" if claude_cli else "mock")
+
         return {
             "gemini": ProviderConfig(
                 agent_id="gemini",
-                mode="api" if (gemini_key or gemini_oauth) else "mock",
+                mode=gemini_default_mode,
                 api_vendor="gemini",
                 model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
                 cli_binary="gemini",
@@ -127,7 +134,7 @@ class LocalConfigStore:
             ),
             "claude": ProviderConfig(
                 agent_id="claude",
-                mode="api" if (claude_key or claude_oauth) else "mock",
+                mode=claude_default_mode,
                 api_vendor="claude",
                 model=os.getenv("CLAUDE_MODEL", "claude-sonnet-4-20250514").strip(),
                 cli_binary="claude",
@@ -191,7 +198,7 @@ class LocalConfigStore:
             if isinstance(stored.get("avatar_worker_url"), str)
             else os.getenv("AVATAR_WORKER_URL", "")
         )
-        scenario = stored.get("scenario") if stored.get("scenario") in ("standard", "gta_vi") else "standard"
+        scenario = stored.get("scenario") if stored.get("scenario") in ("standard", "gta_vi") else "gta_vi"
         tts_settings = stored.get("tts", {}) if isinstance(stored.get("tts"), dict) else {}
 
         return {
@@ -199,7 +206,11 @@ class LocalConfigStore:
             "avatar_worker_url": (avatar_url or "").strip(),
             "scenario": scenario,
             "tts": {
-                "language": tts_settings.get("language", "nl") if tts_settings.get("language") in ("nl", "en") else "nl",
+                "language": (
+                    tts_settings.get("language")
+                    if tts_settings.get("language") in ("nl", "en")
+                    else ("en" if scenario == "gta_vi" else "nl")
+                ),
                 "rate": tts_settings.get("rate", "+5%"),
                 "voices": tts_settings.get("voices", {}) if isinstance(tts_settings.get("voices"), dict) else {},
             },
