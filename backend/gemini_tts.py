@@ -33,8 +33,8 @@ GTA_VI_GEMINI_VOICES: dict[str, str] = {
 GTA_VI_GEMINI_STYLES: dict[str, str] = {
     "gemini": (
         "Man in his late twenties from small-town Florida: deep, slightly rough and gravelly voice "
-        "with a relaxed, light Southern drawl. Speak noticeably slower than normal, unhurried and dry, "
-        "with natural breathing room and short pauses at '...' and '—'. Laid-back and understated, "
+        "with a relaxed, light Southern drawl. Speak at a calm, steady pace (slightly slower than normal), "
+        "fluent and dry, no hesitations or stutters, no long pauses mid-sentence. Laid-back and understated, "
         "never a smooth newsreader or narrator."
     ),
     "claude": (

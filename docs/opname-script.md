@@ -15,11 +15,8 @@ Jouw zinnen staan in het **Engels** (dat spreek je in). Jason en Lucia antwoorde
 
 ## A. TikTok / Shorts (9:16, ± 50–60 seconden)
 
-**0. Hook** (naar de camera, de eerste 3 seconden)
-> "I built an app where you can video-call Jason and Lucia from GTA VI — and they help you with your game. Live."
-
-**1. Bewijs dat het live is**
-> "Jason, Lucia — say hi to TikTok."
+**1. Hook + bewijs dat het live is** (in één adem, zonder pauze: anders begint Jason al te antwoorden)
+> "I built an app where you can video-call Jason and Lucia from GTA VI — and they help you with your game. Live. Jason, Lucia — say hi to TikTok!"
 *(Ze reageren allebei kort, in hun rol.)*
 
 **2. De echte vraag (het concept)**
