@@ -1997,3 +1997,8 @@ html[data-layout="tiktok"] .ai-badge::after {
   color: rgba(255, 255, 255, 0.62);
   letter-spacing: 0.02em;
 }
+
+/* 9:16-opname: geen meldingen in beeld (alleen fouten, klein onderaan) */
+html[data-layout="tiktok"] .toast:not(.error) {
+  display: none !important;
+}
