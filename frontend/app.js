@@ -1145,19 +1145,27 @@
         }
         const words = cleaned.split(/\s+/).filter(Boolean);
         if (!state.voiceBargeIn || words.length < 2) return;
-        // Alleen de uiting waarin jij begon te praten telt; woorden die vooraan uit hun
-        // ondertitel komen (echo via je speakers) vallen weg.
+        // Alleen echo weglaten als je zin begint met een LETTERLIJK stuk van wat de spreker net
+        // zei (minstens 3 woorden na elkaar). Losse woorden als "I" of "you" blijven staan.
+        const norm = (w) => w.toLowerCase().replace(/[^a-z0-9']/g, "");
         const lastIdx = event.results.length - 1;
         const lastText = ((event.results[lastIdx][0] || {}).transcript || "").replace(/\s+/g, " ").trim();
-        const echoWords = new Set(
-          String(subtitle.text || "").toLowerCase().replace(/[^a-z0-9'\s]/g, " ").split(/\s+/).filter(Boolean)
-        );
         const lastWords = lastText.split(" ").filter(Boolean);
+        const spoken = subtitleHeardText().split(/\s+/).map(norm).filter(Boolean).slice(-40).join(" ");
         let drop = 0;
-        while (drop < lastWords.length - 1 && echoWords.has(lastWords[drop].toLowerCase().replace(/[^a-z0-9']/g, ""))) drop++;
-        state.sttResultOffset = lastIdx;
-        state.sttDropWords = drop;
-        cleaned = lastWords.slice(drop).join(" ");
+        for (let k = Math.min(lastWords.length - 1, 12); k >= 3; k--) {
+          const phrase = lastWords.slice(0, k).map(norm).filter(Boolean).join(" ");
+          if (phrase && ` ${spoken} `.includes(` ${phrase} `)) {
+            drop = k;
+            break;
+          }
+        }
+        if (drop) {
+          // Echo vooraan in de laatste uiting: alleen die uiting telt nog, zonder de echo.
+          state.sttResultOffset = lastIdx;
+          state.sttDropWords = drop;
+          cleaned = lastWords.slice(drop).join(" ");
+        }
         triggerBargeIn();
         if (!cleaned) return;
       }
@@ -1237,16 +1245,17 @@
   // Echo-filter: woorden die (grotendeels) in de ondertitel van de spreker staan, komen via
   // je speakers terug in de microfoon en mogen geen onderbreking veroorzaken.
   function looksLikeAgentEcho(text) {
+    // Echo = (bijna) alles wat de mic hoorde komt uit de laatste ~40 woorden die de spreker
+    // hoorbaar zei. Hele woorden vergelijken: "you" telt niet als treffer in "your".
     const speaker = state.currentSpeakingAgent || state.activeSpeaker;
-    // Volledige tekst van de huidige beurt (de tegel toont maar 2 lijnen tegelijk).
+    const heard = subtitle.speaker === speaker ? subtitleHeardText() : "";
     const captionEl = speaker ? tileCaptions[speaker] : null;
-    const caption = (
-      subtitle.speaker === speaker && subtitle.text ? subtitle.text : captionEl ? captionEl.textContent : ""
-    ).toLowerCase();
+    const source = (heard || (captionEl ? captionEl.textContent : "")).toLowerCase();
+    const recent = new Set((source.match(/[a-z']+/g) || []).slice(-40));
     const words = (text.toLowerCase().match(/[a-z']+/g) || []).filter((w) => w.length > 2);
-    if (!caption || words.length === 0) return false;
-    const hits = words.filter((w) => caption.includes(w)).length;
-    return hits / words.length >= 0.6;
+    if (!recent.size || words.length === 0) return false;
+    const hits = words.filter((w) => recent.has(w)).length;
+    return hits / words.length >= 0.75;
   }
 
   function toggleMicrophone() {
