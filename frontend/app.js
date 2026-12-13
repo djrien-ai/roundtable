@@ -187,6 +187,7 @@
   const btnMic = document.getElementById("btnMic");
   const micLevelMeter = document.getElementById("micLevelMeter");
   const micLevelFill = document.getElementById("micLevelFill");
+  const tileMicFill = document.getElementById("tileMicFill");
   const btnCamera = document.getElementById("btnCamera");
   const btnTtsMute = document.getElementById("btnTtsMute");
   const btnAutoFlow = document.getElementById("btnAutoFlow");
@@ -986,6 +987,7 @@
         const rms = Math.sqrt(sumSq / data.length);
         const pct = Math.min(100, Math.max(6, Math.round(rms * 420)));
         if (micLevelFill) micLevelFill.style.height = `${pct}%`;
+        if (tileMicFill) tileMicFill.style.width = `${pct}%`;
         state.micMeterRaf = requestAnimationFrame(updateMeter);
       };
       state.micMeterRaf = requestAnimationFrame(updateMeter);
@@ -1011,6 +1013,7 @@
     }
     state.micAnalyser = null;
     if (micLevelFill) micLevelFill.style.height = "6%";
+    if (tileMicFill) tileMicFill.style.width = "0%";
     if (micLevelMeter) micLevelMeter.classList.add("hidden");
   }
 
@@ -1271,10 +1274,77 @@
       if (!card) return;
       card.classList.remove("is-speaking", "is-thinking", "is-preparing");
       const statusText = card.querySelector(".status-text");
-      if (statusText) statusText.textContent = id === "user" ? "Gereed" : "Luistert";
+      if (statusText) statusText.textContent = id === "user" ? statusLabel("ready") : statusLabel("listening");
     });
     Object.values(tileCaptions).forEach((el) => el && el.classList.add("hidden"));
     activeBanner.classList.add("hidden");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Opname-layout: 16:9 (YouTube/LinkedIn) of 9:16 (TikTok/Shorts)
+  // ---------------------------------------------------------------------------
+  const STATUS_LABELS = {
+    nl: { ready: "Gereed", listening: "Luistert", thinking: "Denkt na...", preparing: "Bereidt voor...", speaking: "Aan het woord" },
+    en: { ready: "Ready", listening: "Listening...", thinking: "Thinking...", preparing: "Preparing...", speaking: "Speaking..." },
+  };
+
+  function currentLayout() {
+    return document.documentElement.getAttribute("data-layout") === "tiktok" ? "tiktok" : "desktop";
+  }
+
+  function statusLabel(key) {
+    return STATUS_LABELS[currentLayout() === "tiktok" ? "en" : "nl"][key];
+  }
+
+  function engineName(p) {
+    const model = String(p.model || "").toLowerCase();
+    if (p.mode === "live") return "Gemini Live";
+    if (/claude|haiku|sonnet|opus/.test(model)) return "Claude";
+    if (model.includes("gemini")) return "Gemini";
+    if (p.mode === "mock") return "Demo";
+    return MODE_LABELS[p.mode] || p.mode || "AI";
+  }
+
+  function applyBadgeLayout() {
+    const rec = currentLayout() === "tiktok";
+    document.querySelectorAll(".ai-badge").forEach((el) => {
+      const text = rec ? el.dataset.rec : el.dataset.desktop;
+      if (text) el.textContent = text;
+    });
+  }
+
+  function refreshStatusLabels() {
+    Object.entries(participantCards).forEach(([id, card]) => {
+      if (!card) return;
+      const st = card.querySelector(".status-text");
+      if (!st) return;
+      if (card.classList.contains("is-speaking")) st.textContent = statusLabel("speaking");
+      else if (card.classList.contains("is-thinking")) st.textContent = statusLabel("thinking");
+      else if (card.classList.contains("is-preparing")) st.textContent = statusLabel("preparing");
+      else st.textContent = id === "user" ? statusLabel("ready") : statusLabel("listening");
+    });
+  }
+
+  function updateRecConcept() {
+    const el = document.getElementById("recConcept");
+    if (el) el.textContent = state.scenario === "gta_vi" ? "GTA VI AI COMPANION" : "AI PANEL";
+  }
+
+  function applyLayout(layout) {
+    const next = layout === "tiktok" ? "tiktok" : "desktop";
+    document.documentElement.setAttribute("data-layout", next);
+    try {
+      localStorage.setItem("roundtable.layout", next);
+    } catch (e) {}
+    const url = new URL(location.href);
+    url.searchParams.set("layout", next);
+    history.replaceState(null, "", url);
+    const label = document.getElementById("layoutLabel");
+    if (label) label.textContent = next === "tiktok" ? "16:9" : "9:16";
+    applyBadgeLayout();
+    refreshStatusLabels();
+    updateRecConcept();
+    if (avatarStage && avatarStage.setLayout) avatarStage.setLayout(next);
   }
 
   function setTilePhase(speakerId, phase, speakerName = null) {
@@ -1283,7 +1353,7 @@
         const card = participantCards[speakerId];
         card.classList.remove("is-speaking", "is-thinking", "is-preparing");
         const st = card.querySelector(".status-text");
-        if (st) st.textContent = speakerId === "user" ? "Gereed" : "Luistert";
+        if (st) st.textContent = speakerId === "user" ? statusLabel("ready") : statusLabel("listening");
       } else {
         setAllTilesIdle();
       }
@@ -1304,13 +1374,13 @@
       const statusText = card.querySelector(".status-text");
       if (statusText) {
         if (!isTarget) {
-          statusText.textContent = id === "user" ? "Gereed" : "Luistert";
+          statusText.textContent = id === "user" ? statusLabel("ready") : statusLabel("listening");
         } else if (phase === "thinking") {
-          statusText.textContent = "Denkt na...";
+          statusText.textContent = statusLabel("thinking");
         } else if (phase === "preparing") {
-          statusText.textContent = "Bereidt voor...";
+          statusText.textContent = statusLabel("preparing");
         } else {
-          statusText.textContent = "Aan het woord";
+          statusText.textContent = statusLabel("speaking");
         }
       }
     });
@@ -1418,6 +1488,7 @@
     if (btnTurnGeminiLabel) btnTurnGeminiLabel.textContent = isGta ? "Jason" : "Gemini";
     if (btnTurnClaudeLabel) btnTurnClaudeLabel.textContent = isGta ? "Lucia" : "Claude";
     renderStarterPrompts(resolved);
+    updateRecConcept();
   }
 
   function updatePanelAndAvatarBadges(data) {
@@ -1474,8 +1545,10 @@
 
         const aiBadge = document.getElementById(`ai-badge-${p.id}`);
         if (aiBadge) {
-          aiBadge.textContent =
-            p.badge || `AI · ${(p.name || p.id).split("/")[0].trim()}`;
+          const shortName = (p.name || p.id).split("/")[0].replace(/\(.*?\)/g, "").trim();
+          aiBadge.dataset.desktop = p.badge || `AI · ${shortName}`;
+          aiBadge.dataset.rec = `AI · ${shortName} · ${engineName(p)}`;
+          aiBadge.textContent = currentLayout() === "tiktok" ? aiBadge.dataset.rec : aiBadge.dataset.desktop;
         }
 
         const nameEl = document.getElementById(`name-${p.id}`);
@@ -2242,6 +2315,12 @@
       sendPayload({ action: "request_turn", target, wait_for_speech: true });
     });
   });
+
+  const btnLayout = document.getElementById("btnLayout");
+  if (btnLayout) {
+    btnLayout.addEventListener("click", () => applyLayout(currentLayout() === "tiktok" ? "desktop" : "tiktok"));
+  }
+  applyLayout(currentLayout());
 
   if (scenarioSelect) {
     scenarioSelect.addEventListener("change", () => {

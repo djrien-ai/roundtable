@@ -1737,3 +1737,212 @@ body {
 .director-lines .dl-meta { opacity: 0.6; margin-left: 6px; }
 
 #card-claude .viseme-canvas.avatar-alive { animation-delay: -4.2s; animation-duration: 10.5s; }
+
+/* ==========================================================================
+   Opname-layout 9:16 (TikTok / Shorts) — ?layout=tiktok
+   ========================================================================== */
+.rec-header,
+.tile-mic-meter {
+  display: none;
+}
+
+html[data-layout="tiktok"] body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  background: #000;
+}
+
+html[data-layout="tiktok"] .app-shell {
+  width: min(100vw, calc(100vh * 9 / 16));
+  height: min(100vh, calc(100vw * 16 / 9));
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-stage);
+}
+
+html[data-layout="tiktok"] .topbar,
+html[data-layout="tiktok"] .chat-sidebar,
+html[data-layout="tiktok"] .active-banner {
+  display: none !important;
+}
+
+/* Compacte app-header met identiteit + concept */
+html[data-layout="tiktok"] .rec-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 14px 10px;
+  flex-shrink: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.55), transparent);
+}
+
+.rec-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-size: clamp(11px, 2.6vh, 15px);
+  white-space: nowrap;
+}
+
+.rec-title {
+  color: var(--text-primary);
+}
+
+.rec-sep {
+  color: #f472b6;
+}
+
+.rec-concept {
+  background: linear-gradient(90deg, #f472b6, #fb923c);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.rec-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: clamp(8px, 1.5vh, 10px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #6ee7b7;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.rec-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+  animation: rec-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* Drie volle-breedte tegels onder elkaar: Jason, Lucia, Jij */
+html[data-layout="tiktok"] .meeting-workspace {
+  min-height: 0;
+}
+
+html[data-layout="tiktok"] .video-stage-area {
+  padding: 0 10px 76px; /* onderaan ruimte voor de compacte knoppenbalk */
+  justify-content: stretch;
+  overflow: hidden;
+}
+
+html[data-layout="tiktok"] .video-grid {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: none;
+  gap: 8px;
+}
+
+html[data-layout="tiktok"] .video-tile {
+  grid-column: auto !important;
+  aspect-ratio: auto;
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+  border-radius: 12px;
+}
+
+html[data-layout="tiktok"] #card-gemini { order: 1; }
+html[data-layout="tiktok"] #card-claude { order: 2; }
+html[data-layout="tiktok"] #card-user { order: 3; flex-grow: 0.78; }
+html[data-layout="tiktok"] #card-custom { order: 4; }
+
+/* Geen schaal-effect (het kader is krap), wel een duidelijke gloed rond de spreker */
+html[data-layout="tiktok"] .video-tile.is-speaking {
+  transform: none;
+  box-shadow: 0 0 0 2px var(--tile-accent), 0 0 26px color-mix(in srgb, var(--tile-accent) 55%, transparent);
+}
+
+html[data-layout="tiktok"] .viseme-canvas,
+html[data-layout="tiktok"] .avatar-portrait {
+  object-position: 50% 42%;
+}
+
+/* Status links onder de badge: weg van de TikTok-knoppen rechts */
+html[data-layout="tiktok"] .tile-top-bar {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+html[data-layout="tiktok"] .provider-tag {
+  display: none;
+}
+
+html[data-layout="tiktok"] #card-user .provider-tag {
+  display: inline-block;
+}
+
+html[data-layout="tiktok"] #card-user .tile-bottom-bar {
+  display: none;
+}
+
+/* Live microfoon-niveau in jouw tegel */
+html[data-layout="tiktok"] .tile-mic-meter {
+  display: block;
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  z-index: 3;
+}
+
+.tile-mic-meter i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #34d399, #a3e635);
+  transition: width 0.08s linear;
+}
+
+/* Compacte, minimalistische knoppenbalk */
+html[data-layout="tiktok"] .floating-toolbar {
+  bottom: 14px;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 14px;
+}
+
+html[data-layout="tiktok"] .floating-toolbar .tool-label,
+html[data-layout="tiktok"] .floating-toolbar .toolbar-divider,
+html[data-layout="tiktok"] #btnAutoFlow,
+html[data-layout="tiktok"] #btnToggleChat,
+html[data-layout="tiktok"] #btnProgress,
+html[data-layout="tiktok"] #btnDirector,
+html[data-layout="tiktok"] #btnTurnGemini,
+html[data-layout="tiktok"] #btnTurnClaude,
+html[data-layout="tiktok"] #btnTurnCustom,
+html[data-layout="tiktok"] #btnTurnRound,
+html[data-layout="tiktok"] #btnSettings,
+html[data-layout="tiktok"] #resetBtn,
+html[data-layout="tiktok"] .mic-level-meter {
+  display: none !important;
+}
+
+html[data-layout="tiktok"] #btnLayout .tool-label {
+  display: inline !important;
+}

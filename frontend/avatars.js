@@ -133,7 +133,12 @@
     }
 
     gazeName(dir, vertical) {
-      const h = dir === "left" || dir === "right" ? dir : null;
+      const parts = String(dir || "").split("_");
+      if (parts.includes("up")) vertical = "up";
+      if (parts.includes("down")) vertical = "down";
+      const side = parts.includes("left") ? "left" : parts.includes("right") ? "right" : null;
+      // 9:16: tegels staan onder elkaar, dus nooit opzij naar een lege rand kijken.
+      const h = this.verticalOnly ? null : side;
       const name = ["gaze", vertical, h].filter(Boolean).join("_");
       return name !== "gaze" && this.sets.front.frames[name] ? name : null;
     }
@@ -141,7 +146,14 @@
     // Kiest houding + kijkrichting voor de komende seconden, afhankelijk van de aandacht.
     planBehaviour(now) {
       const a = this.attention;
-      const towards = a.dir === "left" ? "pose_left" : a.dir === "right" ? "pose_right" : null;
+      const side = String(a.dir || "");
+      const towards = this.verticalOnly
+        ? null
+        : side.endsWith("left")
+          ? "pose_left"
+          : side.endsWith("right")
+            ? "pose_right"
+            : null;
       let pose = "front";
       let gaze = null;
       let dur = rand(2500, 5000);
@@ -182,11 +194,13 @@
         // Niemand praat: rustig rondkijken, soms even het hoofd draaien.
         const r = Math.random();
         if (r < 0.3) {
-          gaze = this.gazeName(pick(["left", "right", null]), pick(["down", null, null, "up"]));
+          gaze = this.verticalOnly
+            ? this.gazeName(null, pick(["down", "down", "up"]))
+            : this.gazeName(pick(["left", "right", null]), pick(["down", null, null, "up"]));
           dur = rand(600, 1500);
         } else if (r < 0.4) {
           const side = pick(["pose_left", "pose_right"]);
-          if (this.hasPose(side)) pose = side;
+          if (!this.verticalOnly && this.hasPose(side)) pose = side;
           dur = rand(1200, 2500);
         } else {
           dur = rand(2500, 6000);
@@ -610,6 +624,16 @@
       this._rafId = requestAnimationFrame(this._loop);
     }
 
+    // "desktop" (16:9, tegels naast elkaar) of "tiktok" (9:16, tegels onder elkaar).
+    setLayout(layout) {
+      this.layout = layout === "tiktok" ? "tiktok" : "desktop";
+      this._centerAt = -1e9; // posities opnieuw meten
+      Object.values(this.tiles).forEach((tile) => {
+        tile.face.verticalOnly = this.layout === "tiktok";
+        tile.face.plan.until = 0; // meteen opnieuw kijken
+      });
+    }
+
     // Jij bent aan het praten (aangeroepen vanuit de spraakherkenning).
     noteUserSpeech() {
       this.userSpeakingUntil = performance.now() + 1600;
@@ -634,9 +658,18 @@
       const a = centers[from];
       const b = centers[to];
       if (!a || !b) return null;
+      if (this.layout === "tiktok") {
+        const dy = b.y - a.y;
+        if (Math.abs(dy) < 40) return null;
+        return dy < 0 ? "up" : "down";
+      }
       const dx = b.x - a.x;
-      if (Math.abs(dx) < 40) return null;
-      return dx < 0 ? "left" : "right";
+      const dy = b.y - a.y;
+      // Horizontaal (en diagonaal als de tegel ook duidelijk hoger/lager staat, of alleen
+      // verticaal in een smal venster waar de tegels onder elkaar staan).
+      const h = Math.abs(dx) >= 40 ? (dx < 0 ? "left" : "right") : null;
+      const v = Math.abs(dy) >= Math.max(40, Math.abs(dx) * 0.4) ? (dy < 0 ? "up" : "down") : null;
+      return [v, h].filter(Boolean).join("_") || null;
     }
 
     _updateAttention(now) {
