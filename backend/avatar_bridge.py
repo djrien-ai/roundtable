@@ -1,25 +1,23 @@
-"""Brug tussen de lokale Roundtable-backend en een externe Google Colab GPU Avatar Worker."""
+"""Brug tussen de lokale Roundtable-backend en een externe Google Colab GPU Avatar Worker (MuseTalk)."""
 
 from __future__ import annotations
 
-import asyncio
-import json
 import os
 from typing import Any
-from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
-from urllib.request import Request, urlopen
+
+import httpx
 
 
 class AvatarWorkerClient:
-    """Client voor communicatie met een externe GPU Avatar Worker (zoals Google Colab).
+    """Asynchrone client voor de Google Colab MuseTalk GPU Avatar Worker.
 
-    Wanneer `AVATAR_WORKER_URL` is ingesteld (via env of de Instellingen-modal),
-    stuurt de backend tekst/turn-metadata naar `{url}/render_avatar` zodat de frontend
-    automatisch overschakelt van de lokale avatar naar de Colab-stream of frames.
+    Wanneer `AVATAR_WORKER_URL` is ingesteld (Piste 1), stuurt de backend de door
+    `edge-tts` gegenereerde MP3-audio (base64) + agent-ID (en optioneel portret)
+    naar `{url}/render_avatar` en ontvangt een directe MP4-clip URL met ingebouwde audio.
     """
 
-    def __init__(self, worker_url: str | None = None, timeout_seconds: float = 10.0) -> None:
+    def __init__(self, worker_url: str | None = None, timeout_seconds: float = 45.0) -> None:
         raw = worker_url if worker_url is not None else os.getenv("AVATAR_WORKER_URL", "")
         self.url = self._normalize_url(raw)
         self.timeout_seconds = timeout_seconds
@@ -50,31 +48,27 @@ class AvatarWorkerClient:
             return {
                 "ok": False,
                 "mode": "local",
-                "message": "Geen AVATAR_WORKER_URL ingesteld. Lokale avatar-modus is actief.",
+                "message": "Geen AVATAR_WORKER_URL ingesteld. Lokale fotorealistische modus (Piste 2) is actief.",
             }
 
         endpoint = f"{target_url}/health"
-
-        def _fetch() -> dict[str, Any]:
-            req = Request(
-                endpoint,
-                headers={"Accept": "application/json", "User-Agent": "Roundtable/2.0"},
-                method="GET",
-            )
-            with urlopen(req, timeout=min(self.timeout_seconds, 6.0)) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-                data = json.loads(raw) if raw else {}
+        try:
+            async with httpx.AsyncClient(timeout=min(self.timeout_seconds, 8.0)) as client:
+                resp = await client.get(endpoint, headers={"Accept": "application/json"})
+                data = resp.json() if resp.content else {}
+                ok = resp.status_code == 200
                 return {
-                    "ok": resp.status == 200,
-                    "mode": "colab",
+                    "ok": ok,
+                    "mode": "colab" if ok else "local",
                     "url": target_url,
                     "worker": data,
-                    "message": f"Colab GPU worker bereikbaar ({data.get('renderer', 'verbonden')}).",
+                    "message": (
+                        f"Colab GPU worker bereikbaar ({data.get('renderer', 'MuseTalk')})."
+                        if ok
+                        else f"Colab worker gaf status {resp.status_code}."
+                    ),
                 }
-
-        try:
-            return await asyncio.to_thread(_fetch)
-        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        except Exception as exc:
             return {
                 "ok": False,
                 "mode": "local",
@@ -84,41 +78,36 @@ class AvatarWorkerClient:
 
     async def render_avatar(
         self,
-        speaker: str,
+        agent_id: str,
         text: str,
         turn_id: str,
         audio_base64: str | None = None,
+        portrait_base64: str | None = None,
     ) -> dict[str, Any] | None:
-        """Vraagt een gerenderde video-URL of framesequentie op bij de Colab worker."""
+        """Stuurt MP3-audio + agent-ID naar Colab `/render_avatar` en retourneert MP4-metadata."""
         if not self.is_configured():
             return None
 
         endpoint = f"{self.url}/render_avatar"
-        payload = json.dumps(
-            {
-                "speaker": speaker,
-                "text": text,
-                "turn_id": turn_id,
-                "audio_base64": audio_base64,
-            }
-        ).encode("utf-8")
+        payload: dict[str, Any] = {
+            "agent_id": agent_id,
+            "speaker": agent_id,
+            "text": text,
+            "turn_id": turn_id,
+            "audio_base64": audio_base64,
+        }
+        if portrait_base64:
+            payload["portrait_base64"] = portrait_base64
 
-        def _post() -> dict[str, Any]:
-            req = Request(
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            resp = await client.post(
                 endpoint,
-                data=payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "User-Agent": "Roundtable/2.0",
-                },
-                method="POST",
+                json=payload,
+                headers={"Accept": "application/json", "User-Agent": "Roundtable/4.0"},
             )
-            with urlopen(req, timeout=self.timeout_seconds) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-                return json.loads(raw) if raw else {}
+            resp.raise_for_status()
+            data = resp.json()
 
-        data = await asyncio.to_thread(_post)
         if not isinstance(data, dict):
             return None
 
@@ -130,8 +119,9 @@ class AvatarWorkerClient:
             "source": "colab",
             "mode": data.get("mode", "video" if video_url else "frames"),
             "video_url": video_url,
+            "has_audio": bool(data.get("has_audio", bool(video_url and audio_base64))),
             "frames": data.get("frames") or [],
-            "fps": data.get("fps", 12),
+            "fps": data.get("fps", 25),
             "duration_ms": data.get("duration_ms"),
-            "renderer": data.get("renderer", "colab-gpu"),
+            "renderer": data.get("renderer", "musetalk-colab"),
         }

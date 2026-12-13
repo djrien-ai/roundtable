@@ -1,15 +1,21 @@
-"""Centrale gespreksregisseur (PanelOrchestrator) voor Roundtable v3.
+"""Centrale gespreksregisseur (PanelOrchestrator) voor Roundtable v4.
 
-Beheert de gedeelde tijdlijn, dwingt strikte beurtverdeling + WebSocket TTS audio-lock af,
-ondersteunt de Dual-Track Provider-laag (`mock`, `cli`, `api`, `openai_compatible`),
-en persisteert instellingen lokaal in `config.local.json` en `.env`.
+Ondersteunt:
+- Dual-Track LLM providers (`mock`, `cli`, `api`, `openai_compatible`)
+- Naamherkenning in gebruikersberichten (genoemde deelnemer krijgt als eerste het woord)
+- Strikte audio/animatie-sync fasen: `thinking` -> `preparing` -> frontend `playing` -> `speech_done`
+- Piste 1 (Colab MuseTalk GPU MP4 met ingebouwde `edge-tts` audio) & Piste 2 (lokaal portret + audio-visualizer)
+- Directe Barge-in (`interrupt`) zonder het gespreksverloop te wissen
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
+from pathlib import Path
+import re
 from typing import Any
 import uuid
 
@@ -32,6 +38,9 @@ from backend.providers.registry import (
 )
 from backend.tts import DEFAULT_VOICES, NeuralTTSService, normalize_edge_rate
 
+BASE_DIR = Path(__file__).resolve().parent.parent
+AVATARS_DIR = BASE_DIR / "frontend" / "assets" / "avatars"
+
 
 class TurnBusyError(RuntimeError):
     """Wordt geworpen wanneer een andere agent nog aan het woord is."""
@@ -41,12 +50,18 @@ EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 class PanelOrchestrator:
-    """Centrale gespreksregisseur voor Roundtable v3."""
+    """Centrale gespreksregisseur voor Roundtable v4."""
 
-    def __init__(self, speech_fallback_min: float = 6.0, speech_fallback_max: float = 32.0) -> None:
+    def __init__(
+        self,
+        tts_service: NeuralTTSService | None = None,
+        speech_fallback_min: float = 8.0,
+        speech_fallback_max: float = 42.0,
+    ) -> None:
         self.timeline: list[TimelineEntry] = []
         self.agents: dict[str, AgentConfig] = default_agents()
         self.config_store = LocalConfigStore()
+        self.tts_service = tts_service or NeuralTTSService()
 
         loaded = self.config_store.load()
         self.provider_configs: dict[str, ProviderConfig] = loaded["providers"]
@@ -59,10 +74,10 @@ class PanelOrchestrator:
         self._rebuild_all_providers()
 
         self.active_speaker: str | None = None
-        self.active_phase: str | None = None  # "thinking" | "speaking" | None
+        self.active_phase: str | None = None  # "thinking" | "preparing" | "speaking" | None
         self._turn_lock = asyncio.Lock()
 
-        # Audio-lock voor TTS synchronisatie tussen backend en frontend
+        # Audio-lock voor TTS/video synchronisatie tussen backend en frontend
         self._speech_done_event = asyncio.Event()
         self._pending_speech_turn_id: str | None = None
         self._speech_fallback_min = speech_fallback_min
@@ -84,7 +99,6 @@ class PanelOrchestrator:
         self._mock_provider.language = self.tts_settings.get("language", "nl")
         self.providers = {}
         for agent_id, cfg in self.provider_configs.items():
-            # Synchroniseer agent-metadata (zoals aangepaste naam/enabled voor 3e deelnemer)
             if agent_id in self.agents:
                 self.agents[agent_id].enabled = cfg.enabled
                 if cfg.display_name:
@@ -99,6 +113,77 @@ class PanelOrchestrator:
 
     def get_enabled_agent_ids(self) -> list[str]:
         return [agent_id for agent_id, cfg in self.agents.items() if cfg.enabled]
+
+    def resolve_round_order(self, text: str | None = None) -> list[str]:
+        """Bepaalt de spreekvolgorde voor een ronde met slimme naamherkenning.
+
+        Als de gebruiker expliciet de naam van een deelnemer noemt (bijv. "Claude, ..."
+        of "Gemini, ..."), krijgt die deelnemer als eerste het woord in de ronde.
+        """
+        enabled = self.get_enabled_agent_ids()
+        if not enabled:
+            return []
+
+        source_text = text
+        if source_text is None:
+            user_entries = [e for e in self.timeline if e.speaker == "user"]
+            source_text = user_entries[-1].text if user_entries else ""
+
+        if not source_text:
+            return enabled
+
+        lowered = source_text.lower()
+        matches: list[tuple[int, str]] = []
+
+        for agent_id in enabled:
+            cfg = self.agents[agent_id]
+            candidates = {agent_id.lower()}
+            # Voeg losse naamdelen toe (bijv. "ChatGPT / Custom" -> "chatgpt", "custom")
+            for part in re.split(r"[\s/·,-]+", cfg.display_name.lower()):
+                cleaned = part.strip()
+                if len(cleaned) >= 3:
+                    candidates.add(cleaned)
+
+            earliest: int | None = None
+            for token in candidates:
+                m = re.search(rf"\b{re.escape(token)}\b", lowered)
+                if m and (earliest is None or m.start() < earliest):
+                    earliest = m.start()
+
+            if earliest is not None:
+                matches.append((earliest, agent_id))
+
+        if not matches:
+            return enabled
+
+        matches.sort(key=lambda item: item[0])
+        prioritized = [agent_id for _, agent_id in matches]
+        remaining = [agent_id for agent_id in enabled if agent_id not in prioritized]
+        return prioritized + remaining
+
+    def get_avatar_assets(self) -> dict[str, dict[str, Any]]:
+        """Geeft cache-busted portret-URL's voor alle AI-deelnemers uit `frontend/assets/avatars/`."""
+        AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+        assets: dict[str, dict[str, Any]] = {}
+        for agent_id in self.agents:
+            jpg_path = AVATARS_DIR / f"{agent_id}.jpg"
+            exists = jpg_path.exists()
+            version = int(jpg_path.stat().st_mtime) if exists else 0
+            assets[agent_id] = {
+                "url": f"/static/assets/avatars/{agent_id}.jpg?v={version}" if exists else "",
+                "exists": exists,
+                "size_bytes": jpg_path.stat().st_size if exists else 0,
+            }
+        return assets
+
+    def _read_portrait_base64(self, agent_id: str) -> str | None:
+        jpg_path = AVATARS_DIR / f"{agent_id}.jpg"
+        if not jpg_path.exists():
+            return None
+        try:
+            return base64.b64encode(jpg_path.read_bytes()).decode("ascii")
+        except OSError:
+            return None
 
     def get_panel_mode(self) -> str:
         active_modes = {
@@ -117,11 +202,11 @@ class PanelOrchestrator:
         return await detect_environment_status(self.provider_configs)
 
     def get_settings(self) -> dict[str, Any]:
-        """Retourneert de volledige runtime-instellingen zonder ruwe API-keys."""
         return {
             "avatar_worker_url": self.avatar_bridge.url,
             "avatar_mode": self.avatar_bridge.mode,
             "panel_mode": self.get_panel_mode(),
+            "avatars": self.get_avatar_assets(),
             "tts": {
                 "language": self.tts_settings["language"],
                 "rate": self.tts_settings["rate"],
@@ -132,19 +217,16 @@ class PanelOrchestrator:
                 agent_id: cfg.to_public_dict()
                 for agent_id, cfg in self.provider_configs.items()
             },
-            # Compat-velden voor v2 klanten
             "gemini_configured": self.provider_configs["gemini"].mode != "mock",
             "claude_configured": self.provider_configs["claude"].mode != "mock",
         }
 
     def update_settings(self, updates: dict[str, Any], persist: bool = True) -> dict[str, Any]:
-        """Werkt providers, TTS en Colab Avatar Worker URL bij en slaat op in `.env` + `config.local.json`."""
         secrets_to_persist: dict[str, str] = {}
 
         if "avatar_worker_url" in updates and updates["avatar_worker_url"] is not None:
             self.avatar_bridge.set_url(str(updates["avatar_worker_url"]))
 
-        # TTS instellingen
         tts_updates = updates.get("tts")
         if isinstance(tts_updates, dict):
             prev_lang = self.tts_settings["language"]
@@ -152,7 +234,6 @@ class PanelOrchestrator:
             if new_lang in ("nl", "en"):
                 self.tts_settings["language"] = new_lang
                 if new_lang != prev_lang and not tts_updates.get("voices"):
-                    # Reset stemmen naar passende defaults voor de nieuw gekozen taal
                     self.tts_settings["voices"] = dict(DEFAULT_VOICES[new_lang])
             if "rate" in tts_updates and tts_updates["rate"] is not None:
                 self.tts_settings["rate"] = normalize_edge_rate(tts_updates["rate"])
@@ -162,7 +243,6 @@ class PanelOrchestrator:
                         self.tts_settings["voices"][agent_id] = voice_id.strip()
             self._sync_tts_voice_defaults()
 
-        # Gestructureerde v3 provider-updates per deelnemer
         providers_updates = updates.get("providers")
         if isinstance(providers_updates, dict):
             for agent_id, p_upd in providers_updates.items():
@@ -201,7 +281,6 @@ class PanelOrchestrator:
                     if env_oauth:
                         secrets_to_persist[env_oauth] = oauth_val
 
-        # Backward-compat platte v2 velden
         if updates.get("gemini_api_key"):
             val = str(updates["gemini_api_key"]).strip()
             self.provider_configs["gemini"].api_key = val
@@ -232,7 +311,7 @@ class PanelOrchestrator:
         return self.get_settings()
 
     def get_state(self) -> dict[str, Any]:
-        """Levert de volledige actuele panelstatus voor nieuwe of herverbindende clients."""
+        avatar_assets = self.get_avatar_assets()
         participants = [
             {
                 "id": "user",
@@ -242,6 +321,7 @@ class PanelOrchestrator:
                 "mode": "human",
                 "model": "",
                 "enabled": True,
+                "avatar_url": "",
             }
         ]
         for agent_id, cfg in self.agents.items():
@@ -255,6 +335,7 @@ class PanelOrchestrator:
                     "mode": pcfg.mode,
                     "model": pcfg.model,
                     "enabled": cfg.enabled,
+                    "avatar_url": avatar_assets.get(agent_id, {}).get("url", ""),
                 }
             )
 
@@ -310,7 +391,6 @@ class PanelOrchestrator:
         return entry
 
     def confirm_speech_done(self, turn_id: str | None = None) -> bool:
-        """Ontgrendelt de audio-lock zodra de frontend klaar is met uitspreken (TTS)."""
         if self._pending_speech_turn_id is None:
             return False
         if turn_id is not None and turn_id != self._pending_speech_turn_id:
@@ -319,11 +399,12 @@ class PanelOrchestrator:
         return True
 
     def cancel_active_speech(self) -> None:
+        """Ontgrendelt een actieve audio-lock onmiddellijk (bij Barge-in, disconnect of reset)."""
         self._pending_speech_turn_id = None
         self._speech_done_event.set()
 
     def _estimate_speech_timeout(self, text: str) -> float:
-        estimated = len(text) * 0.09 + 5.0
+        estimated = len(text) * 0.1 + 6.0
         return max(self._speech_fallback_min, min(self._speech_fallback_max, estimated))
 
     async def run_agent_turn(
@@ -332,14 +413,15 @@ class PanelOrchestrator:
         emit: EventCallback,
         wait_for_speech: bool = True,
     ) -> TimelineEntry:
-        """Geeft exclusief het woord aan één specifieke agent."""
         if agent_id not in self.agents:
             raise ValueError(f"Onbekende agent: {agent_id}")
         if not self.agents[agent_id].enabled:
-            raise ValueError(f"Deelnemer '{self.agents[agent_id].display_name}' is uitgeschakeld in Instellingen.")
+            raise ValueError(
+                f"Deelnemer '{self.agents[agent_id].display_name}' is uitgeschakeld in Instellingen."
+            )
 
         if self._turn_lock.locked():
-            raise TurnBusyError("Er is al een panellid aan het woord. Wacht tot deze beurt klaar is.")
+            raise TurnBusyError("Er is al een panellid aan het woord. Wacht of klik op Onderbreken.")
 
         async with self._turn_lock:
             try:
@@ -367,14 +449,14 @@ class PanelOrchestrator:
         order: list[str] | None = None,
         wait_for_speech: bool = True,
     ) -> list[TimelineEntry]:
-        """Voert een volledige ronde uit waarin alle actieve agents strikt na elkaar spreken."""
-        turn_order = order or self.get_enabled_agent_ids()
+        """Voert een volledige ronde uit met automatische naamherkenning en audio-lock."""
+        turn_order = order or self.resolve_round_order()
         for agent_id in turn_order:
             if agent_id not in self.agents:
                 raise ValueError(f"Onbekende agent in ronde: {agent_id}")
 
         if self._turn_lock.locked():
-            raise TurnBusyError("Er loopt al een beurt of ronde. Wacht tot deze is afgerond.")
+            raise TurnBusyError("Er loopt al een ronde. Wacht of gebruik Spatiebalk om te onderbreken.")
 
         entries: list[TimelineEntry] = []
         async with self._turn_lock:
@@ -424,6 +506,7 @@ class PanelOrchestrator:
         system_prompt = build_agent_system_prompt(agent, language=language)
         turn_id = uuid.uuid4().hex[:10]
 
+        # Fase 1: Denkt na (LLM bezig — nog GEEN spreek-animatie of geluidsring)
         self.active_speaker = agent_id
         self.active_phase = "thinking"
         await emit(
@@ -449,7 +532,7 @@ class PanelOrchestrator:
                     {
                         "type": "notice",
                         "level": "warning",
-                        "message": f"{agent.display_name} ({provider.mode}) faalde: {exc} — teruggevallen op simulatiemodus.",
+                        "message": f"{agent.display_name} ({provider.mode}) faalde: {exc} — teruggevallen op simulatie.",
                     }
                 )
                 response_text = await self._mock_provider.generate(
@@ -460,22 +543,48 @@ class PanelOrchestrator:
             else:
                 raise
 
+        # Fase 2: Bereidt voor (TTS / Colab GPU MP4 renderen — nog GEEN spreek-animatie)
+        self.active_phase = "preparing"
+        await emit(
+            {
+                "type": "speaker_state",
+                "speaker": agent_id,
+                "speaker_name": agent.display_name,
+                "phase": "preparing",
+                "turn_id": turn_id,
+                "is_busy": True,
+            }
+        )
+
         avatar_media: dict[str, Any] | None = None
         if self.avatar_bridge.is_configured():
             try:
-                avatar_media = await self.avatar_bridge.render_avatar(
+                # Piste 1: genereer eerst edge-tts MP3 en stuur die samen met het portret naar Colab MuseTalk
+                audio_bytes, _ = await self.tts_service.synthesize(
+                    text=response_text,
                     speaker=agent.agent_id,
+                    language=language,
+                    configured_voices=self.tts_settings.get("voices", {}),
+                    rate=self.tts_settings.get("rate", "+5%"),
+                )
+                audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+                portrait_b64 = self._read_portrait_base64(agent.agent_id)
+                avatar_media = await self.avatar_bridge.render_avatar(
+                    agent_id=agent.agent_id,
                     text=response_text,
                     turn_id=turn_id,
+                    audio_base64=audio_b64,
+                    portrait_base64=portrait_b64,
                 )
             except Exception as exc:
                 await emit(
                     {
                         "type": "notice",
                         "level": "warning",
-                        "message": f"Colab avatar-worker niet bereikbaar ({exc}); lokale avatar gebruikt.",
+                        "message": f"Colab GPU worker overgeslagen ({exc}); lokale Piste 2 gebruikt.",
                     }
                 )
+                avatar_media = None
 
         entry = self._create_entry(
             speaker=agent.agent_id,
@@ -491,17 +600,8 @@ class PanelOrchestrator:
             self._pending_speech_turn_id = turn_id
             self._speech_done_event.clear()
 
-        self.active_phase = "speaking"
-        await emit(
-            {
-                "type": "speaker_state",
-                "speaker": agent_id,
-                "speaker_name": agent.display_name,
-                "phase": "speaking",
-                "turn_id": turn_id,
-                "is_busy": True,
-            }
-        )
+        # Blijf in `preparing` tot de frontend exact op het `playing`-event van <audio>/<video>
+        # de spreekring + animatie aanzet.
         await emit(
             {
                 "type": "message",

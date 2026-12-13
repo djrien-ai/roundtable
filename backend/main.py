@@ -1,17 +1,19 @@
-"""FastAPI-server voor Roundtable v3: Dual-Track Providers, Neurale edge-tts, Audio-Lock & Colab Bridge."""
+"""FastAPI-server voor Roundtable v4: Webcam/Portret-uploads, Colab MuseTalk Bridge, Neurale TTS, Auto-Flow & Barge-in."""
 
 from __future__ import annotations
 
 import asyncio
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 
-from backend.orchestrator import PanelOrchestrator, TurnBusyError
+from backend.orchestrator import AVATARS_DIR, PanelOrchestrator, TurnBusyError
 from backend.tts import NeuralTTSService, TTSUnavailableError
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -19,21 +21,20 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 
 app = FastAPI(
     title="Roundtable",
-    description="Lokale Teams-stijl gespreksregisseur met Dual-Track LLM providers (CLI/API/Ollama), neurale edge-tts stemmen, audio-lock en Colab GPU avatar-brug.",
-    version="3.0.0",
+    description="Teams-stijl AI-discussiepanel met live webcam, MuseTalk Colab GPU-bridge, fotorealistische lokale fallback, neurale edge-tts stemmen, Auto-Flow & Barge-in.",
+    version="4.0.0",
 )
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
-orchestrator = PanelOrchestrator()
 tts_service = NeuralTTSService()
+orchestrator = PanelOrchestrator(tts_service=tts_service)
 
 
 class SettingsPayload(BaseModel):
     avatar_worker_url: str | None = None
     tts: dict[str, Any] | None = None
     providers: dict[str, dict[str, Any]] | None = None
-    # Backward-compat platte velden
     gemini_api_key: str | None = None
     gemini_oauth_token: str | None = None
     anthropic_api_key: str | None = None
@@ -100,6 +101,19 @@ def _start_turn_task(coro: Any) -> None:
     task.add_done_callback(_clear)
 
 
+async def _cancel_active_turn() -> None:
+    """Annuleert de lopende beurt/ronde en ontgrendelt de audio-lock schoon."""
+    global active_turn_task
+    orchestrator.cancel_active_speech()
+    if active_turn_task and not active_turn_task.done():
+        active_turn_task.cancel()
+        try:
+            await active_turn_task
+        except (asyncio.CancelledError, Exception):
+            pass
+    active_turn_task = None
+
+
 @app.get("/")
 async def serve_index() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "index.html")
@@ -109,7 +123,7 @@ async def serve_index() -> FileResponse:
 async def health_check() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "3.0.0",
+        "version": "4.0.0",
         "mode": orchestrator.get_panel_mode(),
         "avatar_mode": orchestrator.avatar_bridge.mode,
         "avatar_worker_url": orchestrator.avatar_bridge.url,
@@ -121,8 +135,43 @@ async def health_check() -> dict[str, Any]:
 
 @app.get("/api/providers/status")
 async def providers_status() -> dict[str, Any]:
-    """Automatische detectie van lokale CLI-tools (`gemini`, `claude`), `.env` keys en lokale Ollama."""
     return await orchestrator.get_providers_status()
+
+
+@app.get("/api/avatars")
+async def list_avatars() -> dict[str, Any]:
+    """Geeft de huidige portret-URL's uit `frontend/assets/avatars/` terug."""
+    return {"avatars": orchestrator.get_avatar_assets()}
+
+
+@app.post("/api/avatars/upload/{agent_id}")
+async def upload_avatar(agent_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    """Uploadt en normaliseert een eigen fotorealistisch portret naar `frontend/assets/avatars/{agent_id}.jpg`."""
+    normalized_id = agent_id.lower().strip()
+    if normalized_id not in orchestrator.agents:
+        raise HTTPException(status_code=400, detail=f"Onbekende agent: {agent_id}")
+
+    raw_bytes = await file.read()
+    if not raw_bytes or len(raw_bytes) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Bestand is leeg of groter dan 12 MB.")
+
+    try:
+        with Image.open(BytesIO(raw_bytes)) as img:
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+            AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+            out_path = AVATARS_DIR / f"{normalized_id}.jpg"
+            img.save(out_path, format="JPEG", quality=90, optimize=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Ongeldig afbeeldingsbestand: {exc}") from exc
+
+    await manager.broadcast(orchestrator.get_state())
+    assets = orchestrator.get_avatar_assets()
+    return {
+        "status": "ok",
+        "agent_id": normalized_id,
+        "avatar": assets.get(normalized_id),
+    }
 
 
 @app.get("/api/settings")
@@ -181,7 +230,7 @@ async def synthesize_tts(payload: TTSRequestPayload) -> Response:
 
 @app.websocket("/ws")
 async def panel_websocket(websocket: WebSocket) -> None:
-    """Centraal WebSocket-kanaal voor berichten, beurtverdeling, audio-lock en status."""
+    """Centraal WebSocket-kanaal voor berichten, Auto-Flow, Barge-in (`interrupt`) en audio-lock."""
     await manager.connect(websocket)
     await websocket.send_json(orchestrator.get_state())
 
@@ -197,6 +246,8 @@ async def panel_websocket(websocket: WebSocket) -> None:
             elif action == "speech_done":
                 turn_id = payload.get("turn_id")
                 orchestrator.confirm_speech_done(str(turn_id) if turn_id else None)
+            elif action == "interrupt":
+                await _handle_interrupt()
             elif action == "update_settings":
                 updates = payload.get("settings")
                 if isinstance(updates, dict):
@@ -231,6 +282,11 @@ async def _handle_user_message(websocket: WebSocket, payload: dict[str, Any]) ->
         )
         return
 
+    # Als de gebruiker een nieuw bericht stuurt terwijl er nog een ronde loopt (barge-in via tekst/mic),
+    # breek dan eerst netjes de lopende ronde af.
+    if orchestrator.is_busy and payload.get("auto_round"):
+        await _handle_interrupt(silent=True)
+
     entry = orchestrator.add_user_message(text)
     await manager.broadcast(
         {
@@ -242,7 +298,18 @@ async def _handle_user_message(websocket: WebSocket, payload: dict[str, Any]) ->
 
     if not orchestrator.is_busy:
         await manager.broadcast(
-            {"type": "speaker_pulse", "speaker": "user", "duration_ms": 1100}
+            {"type": "speaker_pulse", "speaker": "user", "duration_ms": 950}
+        )
+
+    if payload.get("auto_round"):
+        _start_turn_task(
+            _handle_request_turn(
+                websocket,
+                {
+                    "target": "round",
+                    "wait_for_speech": bool(payload.get("wait_for_speech", True)),
+                },
+            )
         )
 
 
@@ -258,17 +325,15 @@ async def _handle_request_turn(websocket: WebSocket, payload: dict[str, Any]) ->
                 wait_for_speech=wait_for_speech,
             )
         elif target == "round":
+            smart_order = orchestrator.resolve_round_order()
             await orchestrator.run_round(
                 manager.broadcast,
-                order=orchestrator.get_enabled_agent_ids(),
+                order=smart_order,
                 wait_for_speech=wait_for_speech,
             )
         else:
             await websocket.send_json(
-                {
-                    "type": "error",
-                    "message": f"Ongeldig beurtdoel: '{target}'.",
-                }
+                {"type": "error", "message": f"Ongeldig beurtdoel: '{target}'."}
             )
     except asyncio.CancelledError:
         orchestrator.cancel_active_speech()
@@ -281,17 +346,34 @@ async def _handle_request_turn(websocket: WebSocket, payload: dict[str, Any]) ->
         )
 
 
+async def _handle_interrupt(silent: bool = False) -> None:
+    """Barge-in: stopt lopende audio/video en geeft beurt + audio-lock direct vrij zonder geschiedenis te wissen."""
+    await _cancel_active_turn()
+    orchestrator.active_speaker = None
+    orchestrator.active_phase = None
+
+    await manager.broadcast({"type": "stop_speech"})
+    await manager.broadcast(
+        {
+            "type": "speaker_state",
+            "speaker": None,
+            "phase": None,
+            "is_busy": False,
+        }
+    )
+    await manager.broadcast({"type": "interrupted"})
+    if not silent:
+        await manager.broadcast(
+            {
+                "type": "notice",
+                "level": "info",
+                "message": "Onderbroken (Barge-in) — jij hebt direct het woord.",
+            }
+        )
+
+
 async def _handle_reset() -> None:
-    global active_turn_task
-    orchestrator.cancel_active_speech()
-
-    if active_turn_task and not active_turn_task.done():
-        active_turn_task.cancel()
-        try:
-            await active_turn_task
-        except (asyncio.CancelledError, Exception):
-            pass
-
+    await _cancel_active_turn()
     orchestrator.reset(force=True)
     await manager.broadcast({"type": "stop_speech"})
     await manager.broadcast(orchestrator.get_state())
