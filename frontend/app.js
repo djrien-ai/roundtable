@@ -12,6 +12,17 @@
     openai_compatible: "Custom / Ollama",
   };
 
+  const AVATAR_PERSONA_LABELS = {
+    gemini: {
+      badge: "AI · Gemini (Jason)",
+      name: "Gemini (Jason - GTA VI)",
+    },
+    claude: {
+      badge: "AI · Claude (Lucia)",
+      name: "Claude (Lucia - GTA VI)",
+    },
+  };
+
   const state = {
     ws: null,
     connected: false,
@@ -980,13 +991,19 @@
           badge.classList.toggle("tag-mock", !isLive);
         }
 
+        const persona = AVATAR_PERSONA_LABELS[p.id];
+
         const aiBadge = document.getElementById(`ai-badge-${p.id}`);
-        if (aiBadge && p.name) {
-          aiBadge.textContent = `AI · ${p.name.split("/")[0].trim()}`;
+        if (aiBadge) {
+          aiBadge.textContent = persona
+            ? persona.badge
+            : `AI · ${(p.name || p.id).split("/")[0].trim()}`;
         }
 
         const nameEl = document.getElementById(`name-${p.id}`);
-        if (nameEl && p.name) nameEl.textContent = p.name;
+        if (nameEl) {
+          nameEl.textContent = persona ? persona.name : p.name || p.id;
+        }
 
         const roleEl = document.getElementById(`role-${p.id}`);
         if (roleEl && p.role) roleEl.textContent = `· ${p.role}`;

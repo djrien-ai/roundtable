@@ -138,6 +138,10 @@ class PanelOrchestrator:
         for agent_id in enabled:
             cfg = self.agents[agent_id]
             candidates = {agent_id.lower()}
+            if agent_id == "gemini":
+                candidates.add("jason")
+            elif agent_id == "claude":
+                candidates.add("lucia")
             # Voeg losse naamdelen toe (bijv. "ChatGPT / Custom" -> "chatgpt", "custom")
             for part in re.split(r"[\s/·,-]+", cfg.display_name.lower()):
                 cleaned = part.strip()
