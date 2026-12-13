@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 
 from backend.models import AgentConfig, TimelineEntry
 
@@ -29,3 +30,16 @@ class BaseLLMProvider(ABC):
         timeline: list[TimelineEntry],
     ) -> str:
         """Genereert een Caveman-antwoord op basis van systeemprompt en gedeelde tijdlijn."""
+
+    async def stream(
+        self,
+        agent: AgentConfig,
+        system_prompt: str,
+        timeline: list[TimelineEntry],
+    ) -> AsyncIterator[str]:
+        """Streamt tekst-deltas. Standaard: één blok met het volledige `generate()`-antwoord.
+
+        Providers die echte streaming ondersteunen (claude CLI, Gemini API) overschrijven dit,
+        zodat de orchestrator de eerste zin al naar TTS kan sturen terwijl de rest nog binnenkomt.
+        """
+        yield await self.generate(agent, system_prompt, timeline)

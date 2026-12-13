@@ -1,5 +1,10 @@
 /**
- * Roundtable v4 — Twee-pistes Fotorealistische Avatar-Controller (Geen 2D cartoon-tekeningen).
+ * Roundtable v5 — Avatar-controller.
+ *
+ * - Live (standaard): per panellid een optionele `<id>_idle.mp4` (ademen/knipperen) en
+ *   `<id>_talk.mp4` (praten) uit `frontend/assets/avatars/`. Tijdens het afspelen van de stem
+ *   schakelt de tegel op het ritme van de echte audio (AnalyserNode) tussen idle en talk, met
+ *   een korte crossfade. Zonder loops: het portret beweegt subtiel mee op de stem.
  *
  * - Piste 2 (Lokaal): toont het fotorealistische portret uit `frontend/assets/avatars/`
  *   en tekent UITSLUITEND tijdens actief afspelen (`playing`) een strakke Teams
@@ -27,6 +32,10 @@
       this.portraitEl = document.getElementById(`portrait-${speakerId}`);
       this.idleVideoEl = document.getElementById(`idle-${speakerId}`);
       this.videoEl = document.getElementById(`video-${speakerId}`);
+      this.talkVideoEl = document.getElementById(`talk-${speakerId}`);
+      this.currentTalkUrl = "";
+      this.talkVisible = false;
+      this.lastVoiceAt = 0;
       this.streamBadgeEl = document.getElementById(`stream-badge-${speakerId}`);
       this.currentIdleUrl = "";
 
@@ -66,11 +75,50 @@
       this.idleVideoEl.play().catch(() => {});
     }
 
+    setTalkVideoUrl(url) {
+      if (!this.talkVideoEl) return;
+      if (!url) {
+        this.currentTalkUrl = "";
+        this.setTalkVisible(false);
+        this.talkVideoEl.removeAttribute("src");
+        return;
+      }
+      if (this.currentTalkUrl === url) return;
+      this.currentTalkUrl = url;
+      this.talkVideoEl.src = url;
+      this.talkVideoEl.muted = true;
+      this.talkVideoEl.loop = true;
+      this.talkVideoEl.load();
+    }
+
+    setTalkVisible(visible) {
+      if (!this.talkVideoEl || this.talkVisible === visible) return;
+      this.talkVisible = visible;
+      this.talkVideoEl.classList.toggle("is-visible", visible);
+      if (visible) {
+        this.talkVideoEl.play().catch(() => {});
+      }
+    }
+
     setPlaying(active) {
       this.isPlaying = Boolean(active);
+      if (this.isPlaying && this.talkVideoEl && this.currentTalkUrl) {
+        // Start elke beurt op een willekeurig punt in de praat-loop: oogt minder repetitief.
+        const dur = this.talkVideoEl.duration;
+        if (Number.isFinite(dur) && dur > 1) {
+          this.talkVideoEl.currentTime = Math.random() * (dur - 0.5);
+        }
+        this.talkVideoEl.play().catch(() => {});
+      }
       if (!this.isPlaying) {
         this.audioLevel = 0;
         this.smoothedLevel = 0;
+        this.setTalkVisible(false);
+        if (this.talkVideoEl) this.talkVideoEl.pause();
+        if (this.portraitEl) {
+          this.portraitEl.style.scale = "";
+          this.portraitEl.style.translate = "";
+        }
         this.clearCanvas();
       }
     }
@@ -122,9 +170,25 @@
       }
     }
 
+    updateTalkGate(now) {
+      if (!this.isPlaying || !this.currentTalkUrl) return false;
+      // Hysterese: praten zodra er stem is, pas na een korte pauze terug naar idle.
+      if (this.audioLevel > 0.07) this.lastVoiceAt = now;
+      this.setTalkVisible(now - this.lastVoiceAt < 260);
+      return true;
+    }
+
+    animatePortrait(level) {
+      if (!this.portraitEl || this.currentTalkUrl) return;
+      // Subtiele hoofdbeweging op de stem wanneer er (nog) geen praat-loop is.
+      this.portraitEl.style.scale = String(1 + level * 0.014);
+      this.portraitEl.style.translate = `0 ${(-level * 3).toFixed(2)}px`;
+    }
+
     draw(now) {
+      const hasTalkLoop = this.updateTalkGate(now);
       if (!this.ctx || !this.canvas) return;
-      if (!this.isPlaying || this.videoActive) {
+      if (!this.isPlaying || this.videoActive || hasTalkLoop) {
         if (this.smoothedLevel > 0.005) {
           this.smoothedLevel = 0;
           this.clearCanvas();
@@ -144,6 +208,7 @@
       const target = this.audioLevel;
       this.smoothedLevel += (target - this.smoothedLevel) * 0.36;
       const level = this.smoothedLevel;
+      this.animatePortrait(level);
       if (level < 0.01) return;
 
       const t = now * 0.001 + this.phaseOffset;
@@ -211,6 +276,11 @@
     updateIdleVideo(speakerId, url) {
       const tile = this.tiles[speakerId];
       if (tile) tile.setIdleVideoUrl(url);
+    }
+
+    updateTalkVideo(speakerId, url) {
+      const tile = this.tiles[speakerId];
+      if (tile) tile.setTalkVideoUrl(url);
     }
 
     setPlaying(speakerId, isPlaying) {

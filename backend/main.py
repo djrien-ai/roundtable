@@ -31,8 +31,8 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Roundtable",
-    description="Teams-stijl AI-discussiepanel met live webcam, warm-in-VRAM Wav2Lip-GAN Colab worker, levende idle-loops, neurale edge-tts stemmen, Auto-Flow & Barge-in.",
-    version="4.2.0",
+    description="Teams-stijl AI-discussiepanel met live webcam, streaming LLM, Gemini karakterstemmen, levende avatar-loops, Auto-Flow & Barge-in.",
+    version="5.0.0",
     lifespan=_lifespan,
 )
 
@@ -45,12 +45,21 @@ orchestrator = PanelOrchestrator(tts_service=tts_service)
 class SettingsPayload(BaseModel):
     avatar_worker_url: str | None = None
     scenario: str | None = None
+    voice_engine: str | None = None
+    avatar_engine: str | None = None
+    gemini_voices: dict[str, dict[str, str]] | None = None
     tts: dict[str, Any] | None = None
     providers: dict[str, dict[str, Any]] | None = None
     gemini_api_key: str | None = None
     gemini_oauth_token: str | None = None
     anthropic_api_key: str | None = None
     claude_oauth_token: str | None = None
+
+
+class VoicePreviewPayload(BaseModel):
+    agent: str
+    voice: str | None = None
+    style: str | None = None
 
 
 class AvatarTestPayload(BaseModel):
@@ -129,7 +138,7 @@ async def _cancel_active_turn() -> None:
 
 async def _sync_idle_loops_and_broadcast() -> dict[str, str]:
     """Haalt de knipperende/bewegende idle-loops van Colab binnen en ververst verbonden clients."""
-    if not orchestrator.avatar_bridge.is_configured():
+    if not orchestrator.uses_colab:
         return {}
     synced = await orchestrator.avatar_bridge.sync_idle_videos(tuple(orchestrator.agents.keys()))
     if synced:
@@ -147,10 +156,11 @@ async def serve_index() -> FileResponse:
 async def health_check() -> dict[str, Any]:
     return {
         "status": "ok",
-        "version": "4.0.0",
+        "version": "5.0.0",
         "scenario": orchestrator.scenario,
         "mode": orchestrator.get_panel_mode(),
-        "avatar_mode": orchestrator.avatar_bridge.mode,
+        "avatar_mode": orchestrator.avatar_mode,
+        "voice_engine": orchestrator.effective_voice_engine,
         "avatar_worker_url": orchestrator.avatar_bridge.url,
         "enabled_agents": orchestrator.get_enabled_agent_ids(),
         "messages": len(orchestrator.timeline),
@@ -212,6 +222,18 @@ async def update_settings(payload: SettingsPayload) -> dict[str, Any]:
     if orchestrator.avatar_bridge.is_configured():
         asyncio.create_task(_sync_idle_loops_and_broadcast())
     return {"status": "ok", "settings": updated}
+
+
+@app.post("/api/voice_preview")
+async def voice_preview(payload: VoicePreviewPayload) -> Response:
+    """Korte stemproef via Gemini Live (WAV), voor de stemkiezer in Instellingen."""
+    try:
+        wav = await orchestrator.preview_voice(payload.agent, payload.voice, payload.style)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"Stemproef mislukt: {exc}") from exc
+    return Response(content=wav, media_type="audio/wav")
 
 
 @app.get("/api/avatar_media/{clip_name}")

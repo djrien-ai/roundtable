@@ -1,71 +1,86 @@
 # Roundtable
 
-A local, Teams-style multi-agent discussion panel. Orchestrate structured, concise roundtables between you, Gemini, Claude, and other LLMs—without agents talking over each other.
+A local, Teams-style multi-agent video call. Talk live (webcam + mic) with AI panelists who take strict turns, think and speak in ~1 second, and never talk over each other.
 
 ---
 
-Lokaal gestructureerd AI-discussiepanel met een **Microsoft Teams** video-call ervaring (Light & Dark mode), **echte live webcam** in jouw tegel, **twee-pistes fotorealistische avatars** (Google Colab MuseTalk GPU of strakke lokale fallback zonder 2D cartoons), **neurale stemmen (`edge-tts`)**, **Auto-Flow & Barge-in** en **Dual-Track LLM providers** (CLI, API, Ollama & Simulatie).
+Lokale **Microsoft Teams-stijl video-call** waarin jij (echte webcam & microfoon) live discussieert met AI-panelleden, standaard met de personages **Jason en Lucia** (Vice City-scenario). Ze hebben strikte beurtverdeling, Auto-Flow en Barge-in.
 
-## Belangrijkste functies (v4)
+## Wat is er nieuw in v5 (live & snel)
 
-- **Echte live webcam (`Jij`-tegel)**: gespiegelde 16:9 webcam-feed via `getUserMedia`, direct aan/uit te zetten met de Camera-knop in de toolbar (met strakke initialen-tegel wanneer de camera uitstaat).
-- **Twee-pistes fotorealistische Avatars + AI-badge**:
-  - Duidelijke `AI · Gemini`, `AI · Claude` (en optionele 3e deelnemer) badge op elke AI-tegel.
-  - Eigen fotorealistische portretten via `frontend/assets/avatars/` (`gemini.jpg`, `claude.jpg`, `custom.jpg`) of rechtstreeks uploaden in **Opties**.
-  - **Piste 1 (Colab GPU + MuseTalk):** rendert echte lip-sync MP4-video's met ingebouwde `edge-tts` audio op een Colab-GPU en speelt die vloeiend af in het `<video>`-element van de tegel.
-  - **Piste 2 (Lokaal zonder GPU):** toont het fotorealistische portret met een subtiele Teams-spreekring en live Web Audio API `AnalyserNode` visualizer die uitsluitend oplicht op het ritme van de stem.
-- **Exacte Audio/Animatie-synchronisatie**: tegelstatus verloopt strikt van `Denkt na...` (LLM bezig) → `Bereidt voor...` (TTS/Colab rendert) → spreekring/visualizer/video pas exact op het `playing`-event → `speech_done` pas bij `ended`.
-- **Natuurlijke Auto-Flow, Naamherkenning & Barge-in**:
-  - **Auto-Flow** (standaard AAN): `Enter` of **1,8 seconde stilte** via de microfoon start automatisch de AI-ronde; zodra het panel klaar is met spreken activeert de microfoon zichzelf weer.
-  - **Naamherkenning**: begin je met *"Claude, ..."* of *"Gemini, ..."*, dan krijgt die deelnemer automatisch als eerste het woord.
-  - **Barge-in (Onderbreken)**: druk op de **`Spatiebalk`** (buiten het tekstvak) of klik op **Onderbreken** om lopende audio/video en de huidige ronde onmiddellijk te stoppen zonder de geschiedenis te wissen.
-- **Dual-Track LLM Providers**: kies per deelnemer tussen `mock` (Simulatie), `cli` (lokaal ingelogde `gemini` / `claude` CLI), `api` (Gemini / Anthropic / OpenAI) of `openai_compatible` (Ollama / DeepSeek / Grok / Azure).
+| | v4 (oud) | v5 (nu) |
+|---|---|---|
+| Reactietijd na jouw zin | 25–50 s | **~1–1,5 s tot het eerste geluid** |
+| Denken + stem | `claude` CLI (geen streaming) → edge-tts MP3 → Colab Wav2Lip → download | **Gemini Live**: denkt én spreekt in één streaming-verbinding |
+| Stemmen | beleefde edge-tts nieuwslezers | **karakterstemmen met regie** (accent, leeftijd, tempo, houding), te kiezen en te beluisteren in Opties |
+| Avatar | Wav2Lip 96×96 + kunstmatig `cv2.remap`-knipperen | **video-loops** (idle/praten) die op het ritme van de echte stem wisselen; zonder loops beweegt het portret subtiel mee |
+| Kosten | gratis Colab | **€0**: alleen een gratis Gemini-key (AI Studio, gratis tier, geen facturering) |
 
-## Lokaal starten
+De oude Colab-route blijft beschikbaar als **Avatar-engine: Colab (legacy)**.
+
+## Starten (zonder terminal)
+
+1. Maak gratis een Gemini-key aan op <https://aistudio.google.com/apikey> (geen betaalgegevens nodig).
+2. Zet hem in `.env` in de projectmap: `GEMINI_API_KEY=AIza...` (`.env` staat in `.gitignore`).
+3. **Dubbelklik op `Start Roundtable.command`** (of de snelkoppeling op je bureaublad). Het script stopt een oude Roundtable-server, installeert ontbrekende pakketten en opent `http://127.0.0.1:8000`.
+
+Handmatig kan ook:
 
 ```bash
-cd "ai-discussion-panel"
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python run.py
 ```
 
-De server start standaard op `http://127.0.0.1:8000` en opent automatisch in je browser.
+## Hoe een beurt verloopt
 
----
+```
+jouw stem (Web Speech, 1,1 s stilte) ─► backend-orchestrator (strikte beurten, naamherkenning)
+   └─► Gemini Live (WebSocket): persona + stemregie + gedeelde tijdlijn
+         ├─ audio (PCM 24 kHz) ─► browser WebAudio, naadloos gepland ─► spreekring + avatar-loop
+         └─ transcriptie       ─► ondertitels + chat-transcript
+   browser meldt `speech_done` zodra het laatste blok is uitgespeeld ─► volgende spreker
+```
 
-## Stappenplan: Piste 2 (Lokaal zonder GPU — direct klaar)
+Automatische terugval als Gemini Live faalt: **tekstmodel** (Gemini API gestreamd, of je lokale `claude` CLI met Haiku) → eerste zin meteen naar **Gemini TTS**. Is dat niet beschikbaar, dan gaat het naar **edge-tts**. Als laatste vangnet is er de **simulatie**.
 
-Wil je direct starten op je MacBook zonder externe GPU?
-1. Start Roundtable lokaal met `python run.py`.
-2. Klik onderaan op **Opties** → **Avatars** en upload optioneel je eigen fotorealistische portretfoto's voor **Gemini**, **Claude** (en eventueel **Deelnemer 3**). Ze worden direct opgeslagen in `frontend/assets/avatars/{agent}.jpg`.
-3. Laat `AVATAR_WORKER_URL` leeg.
-4. Kies per deelnemer je gewenste LLM-track (**Simulatie**, **Lokale CLI**, **Directe API** of **Ollama**) en je favoriete Vlaamse/Nederlandse of Engelse `edge-tts` stem.
-5. Klik op **Opslaan** — tijdens het spreken licht het portret synchroon op met de neurale audio-visualizer.
+> Let op: de gewone Gemini TTS-modellen staan op de gratis tier maar ongeveer **10 verzoeken per dag per model** toe. Daarom is Gemini Live (zonder die daglimiet) de standaard.
 
----
+## Stemmen kiezen
 
-## Stappenplan: Piste 1 (Google Colab GPU met MuseTalk lip-sync)
+**Opties → Live stem & avatar**: kies per personage een van de Gemini-stemmen en pas de regie aan, bijvoorbeeld *"rough, gravelly Southern drawl, laid-back"*. Met **▶ Beluister** hoor je meteen een proefzin. Klik daarna op **Opslaan**.
 
-Wil je echte lip-sync MP4-video's laten renderen op een gratis of Pro Google Colab GPU (T4 / L4 / A100)?
-1. Open [`colab/avatar_gpu_worker.ipynb`](colab/avatar_gpu_worker.ipynb) in **Google Colab** (kies via *Runtime → Change runtime type* een **GPU**, bijv. T4 of L4).
-2. Voer de 5 cellen achter elkaar uit:
-   - **Cel 1:** Controleert de GPU en clonet/pullt deze repo (`https://github.com/djrien-ai/roundtable.git`).
-   - **Cel 2:** Installeert MuseTalk dependencies en downloadt de modelgewichten (met cache zodat herstarten snel gaat).
-   - **Cel 3:** Laadt de referentie-portretten uit `frontend/assets/avatars/` (zet `UPLOAD_CUSTOM_PORTRAITS = True` als je ze in Colab wilt uploaden) en pre-computet de gezichts-latents.
-   - **Cel 4:** Start de FastAPI MuseTalk worker op **poort 8000** (`/health`, `/render_avatar`, `/media/{clip_id}.mp4`) met automatische opruiming van oude clips en een veilige FFmpeg-fallback als er geen GPU is.
-   - **Cel 5:** Start een gratis **Cloudflare Quick Tunnel** (`cloudflared`) en print een publieke URL zoals `https://xxxx.trycloudflare.com`.
-3. Kopieer de geprinte `https://....trycloudflare.com` URL.
-4. Open op je MacBook in Roundtable **Opties**, plak de URL bij **`AVATAR_WORKER_URL`**, klik op **Test** en vervolgens op **Opslaan**.
-5. De statusbadge linksboven springt op **Piste 1 · MuseTalk GPU** — bij elke AI-beurt stuurt je MacBook de `edge-tts` MP3 naar Colab en speelt de gerenderde lip-sync MP4 direct af in de Teams-tegel.
+De stemmen zijn bewust **geïnspireerd op** de personages en geen klonen van echte stemacteurs.
 
----
+## Levende avatars (video-loops, optioneel)
 
-## Modellen koppelen (CLI / API / Ollama)
+Per personage twee korte video's, gemaakt vanuit het portret, bijvoorbeeld met **Veo in de Gemini-app** of Flow (Google AI Ultra/Pro):
 
-- **CLI-modus (Consumentenspoor):** Installeer `gemini` CLI en/of `claude` CLI, log eenmalig in via je terminal en kies in **Opties** voor **Lokale CLI**.
-- **Directe API-modus (Zakelijk spoor):** Vul sleutels in via **Opties** of plaats ze in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`).
-- **OpenAI-compatible (Ollama / DeepSeek / Grok / Azure):** Kies **OpenAI-compatible**, vul de Base URL in (bijv. `http://localhost:11434/v1` voor Ollama) en de modelnaam (bijv. `llama3.2`).
+| Bestand | Prompt-idee (upload het portret als startbeeld) |
+|---|---|
+| idle | *"Animate this exact photo as a live webcam feed. The person sits still, listens, breathes naturally and blinks occasionally, with tiny natural head movements. Mouth closed, no talking. Static camera, same framing and lighting, no camera movement."* |
+| talk | *"Animate this exact photo as a live webcam feed. The person talks casually to the camera on a video call with natural mouth movement, small nods and expressions. Static camera, same framing and lighting, no camera movement."* |
 
-Alle lokale instellingen (`config.local.json`) en API-keys (`.env`) staan in `.gitignore` en worden nooit gecommit.
+Daarna (audio wordt verwijderd, het einde vloeit naadloos over in het begin):
+
+```bash
+.venv/bin/python tools/prepare_avatar_loops.py jason idle ~/Downloads/jason_idle.mp4
+.venv/bin/python tools/prepare_avatar_loops.py jason talk ~/Downloads/jason_talk.mp4
+.venv/bin/python tools/prepare_avatar_loops.py lucia idle ~/Downloads/lucia_idle.mp4
+.venv/bin/python tools/prepare_avatar_loops.py lucia talk ~/Downloads/lucia_talk.mp4
+```
+
+Dit schrijft `frontend/assets/avatars/{gemini,claude}_{idle,talk}.mp4`. Tijdens het spreken toont de tegel de praat-loop zodra er stem is, en valt ze in pauzes terug naar idle. Zonder loops zie je het portret met een subtiele hoofdbeweging, spreekring en audio-visualizer.
+
+## Modellen koppelen
+
+Per deelnemer in **Opties**:
+- **Gratis Gemini API**: tekstmodel als terugval (standaard `gemini-3.5-flash-lite`, eerste woord in ~0,5 s).
+- **Lokale CLI**: je ingelogde `claude` CLI. Die draait automatisch Haiku, met streaming, zonder MCP/plugins en met stdin gesloten (~1–1,5 s tot het eerste woord).
+- **Directe API (Anthropic)** of **OpenAI-compatible (Ollama / DeepSeek / ...)**.
+
+Alle lokale instellingen (`config.local.json`) en sleutels (`.env`) staan in `.gitignore` en worden nooit gecommit.
+
+## Legacy: Colab Wav2Lip GPU-worker
+
+[`colab/avatar_gpu_worker.ipynb`](colab/avatar_gpu_worker.ipynb) werkt nog steeds. Zet in Opties de **Avatar-engine** op *Colab Wav2Lip (legacy)* en vul de tunnel-URL in. Reken wel op 20 s of meer per beurt.

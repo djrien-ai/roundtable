@@ -21,6 +21,14 @@ from typing import Any
 import uuid
 
 from backend.avatar_bridge import AvatarWorkerClient, save_local_audio
+from backend.gemini_live import GeminiLiveUnavailable, GeminiLiveVoice
+from backend.gemini_tts import (
+    DEFAULT_GEMINI_TTS_MODEL,
+    GEMINI_VOICE_CATALOG,
+    PCM_SAMPLE_RATE,
+    GeminiTTSService,
+    GeminiTTSUnavailable,
+)
 from backend.models import (
     CAVEMAN_RULES_SUMMARY,
     GTA_VI_RULES_SUMMARY,
@@ -31,8 +39,11 @@ from backend.models import (
     TimelineEntry,
     build_agent_system_prompt,
     default_agents,
+    enforce_caveman_limits,
+    format_timeline_for_llm,
 )
 from backend.providers.base import BaseLLMProvider
+from backend.providers.cli_provider import CLIProvider, resolve_cli_binary
 from backend.providers.mock_provider import MockLLMProvider
 from backend.providers.registry import (
     ENV_KEY_MAP,
@@ -44,6 +55,22 @@ from backend.tts import DEFAULT_VOICES, NeuralTTSService, normalize_edge_rate
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 AVATARS_DIR = BASE_DIR / "frontend" / "assets" / "avatars"
+
+
+VOICE_ENGINES = ("live", "gemini", "edge")
+AVATAR_ENGINES = ("live", "colab")
+
+# Zinseinde gevolgd door witruimte; korte stukjes ("Mr.", "Yo.") worden niet los gesplitst.
+_SENTENCE_END = re.compile(r"[.!?…]+[\"'”’)\]]*(?=\s)")
+_MIN_SEGMENT_CHARS = 18
+_MAX_SENTENCES = 4
+
+
+def _clean_spoken(text: str) -> str:
+    """Verwijdert regie-aanwijzingen (*lacht*, [pause]) en overtollige witruimte voor TTS."""
+    cleaned = re.sub(r"\*[^*]{0,80}\*", " ", text or "")
+    cleaned = re.sub(r"\[[^\]]{0,40}\]", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
 
 
 class TurnBusyError(RuntimeError):
@@ -74,11 +101,22 @@ class PanelOrchestrator:
         self.tts_settings: dict[str, Any] = loaded["tts"]
         self._sync_tts_voice_defaults()
 
+        # Live-pijplijn: streaming LLM -> Gemini TTS (PCM) -> browser WebAudio + avatar-loops
+        self.gemini_tts = GeminiTTSService()
+        self.gemini_live = GeminiLiveVoice()
+        self.voice_engine: str = loaded.get("voice_engine") or (
+            "live" if self.gemini_tts.api_key() else "edge"
+        )
+        self.avatar_engine: str = loaded.get("avatar_engine") or "live"
+        self.gemini_tts_model: str = loaded.get("gemini_tts_model") or DEFAULT_GEMINI_TTS_MODEL
+        self.gemini_voice_overrides: dict[str, str] = dict(loaded.get("gemini_voices") or {})
+
         self._mock_provider = MockLLMProvider(
             language=self.tts_settings["language"],
             scenario=self.scenario,
         )
         self.providers: dict[str, BaseLLMProvider] = {}
+        self._claude_cli_backup: BaseLLMProvider | None = None
         self._rebuild_all_providers()
 
         self.active_speaker: str | None = None
@@ -182,10 +220,17 @@ class PanelOrchestrator:
             jpg_path = AVATARS_DIR / f"{agent_id}.jpg"
             exists = jpg_path.exists()
             version = int(jpg_path.stat().st_mtime) if exists else 0
+            loops: dict[str, str] = {}
+            for kind in ("idle", "talk"):
+                loop_path = AVATARS_DIR / f"{agent_id}_{kind}.mp4"
+                if loop_path.exists():
+                    loops[kind] = f"/static/assets/avatars/{loop_path.name}?v={int(loop_path.stat().st_mtime)}"
             assets[agent_id] = {
                 "url": f"/static/assets/avatars/{agent_id}.jpg?v={version}" if exists else "",
                 "exists": exists,
                 "size_bytes": jpg_path.stat().st_size if exists else 0,
+                "idle_video_url": loops.get("idle", ""),
+                "talk_video_url": loops.get("talk", ""),
             }
         return assets
 
@@ -242,10 +287,35 @@ class PanelOrchestrator:
             "role": cfg.role,
         }
 
+    @property
+    def avatar_mode(self) -> str:
+        return "colab" if self.uses_colab else "live"
+
+    @property
+    def effective_voice_engine(self) -> str:
+        if self.voice_engine in ("live", "gemini") and self.gemini_tts.api_key():
+            return self.voice_engine
+        return "edge"
+
     def get_settings(self) -> dict[str, Any]:
         return {
             "avatar_worker_url": self.avatar_bridge.url,
-            "avatar_mode": self.avatar_bridge.mode,
+            "avatar_mode": self.avatar_mode,
+            "avatar_engine": self.avatar_engine,
+            "voice_engine": self.voice_engine,
+            "effective_voice_engine": self.effective_voice_engine,
+            "gemini_key_present": bool(self.gemini_tts.api_key()),
+            "gemini_voices": {
+                agent_id: dict(
+                    zip(
+                        ("voice", "style"),
+                        self.gemini_tts.resolve_voice(agent_id, self.scenario, self.gemini_voice_overrides),
+                    )
+                )
+                for agent_id in self.agents
+            },
+            "gemini_voice_catalog": GEMINI_VOICE_CATALOG,
+            "gemini_tts_model": self.gemini_tts_model,
             "scenario": self.scenario,
             "panel_mode": self.get_panel_mode(),
             "avatars": self.get_avatar_assets(),
@@ -271,6 +341,19 @@ class PanelOrchestrator:
 
         if updates.get("scenario") in (SCENARIO_STANDARD, SCENARIO_GTA_VI):
             self.scenario = str(updates["scenario"])
+        if updates.get("voice_engine") in VOICE_ENGINES:
+            self.voice_engine = str(updates["voice_engine"])
+        if updates.get("avatar_engine") in AVATAR_ENGINES:
+            self.avatar_engine = str(updates["avatar_engine"])
+        voice_updates = updates.get("gemini_voices")
+        if isinstance(voice_updates, dict):
+            for agent_id, choice in voice_updates.items():
+                if agent_id not in self.agents or not isinstance(choice, dict):
+                    continue
+                for field_name in ("voice", "style"):
+                    value = str(choice.get(field_name) or "").strip()
+                    if value:
+                        self.gemini_voice_overrides[f"{agent_id}_{field_name}"] = value[:600]
 
         tts_updates = updates.get("tts")
         if isinstance(tts_updates, dict):
@@ -352,13 +435,25 @@ class PanelOrchestrator:
                 tts_settings=self.tts_settings,
                 scenario=self.scenario,
                 secrets_to_persist=secrets_to_persist or None,
+                extra={
+                    "voice_engine": self.voice_engine,
+                    "avatar_engine": self.avatar_engine,
+                    "gemini_tts_model": self.gemini_tts_model,
+                    "gemini_voices": self.gemini_voice_overrides,
+                },
             )
 
         return self.get_settings()
 
     def get_state(self) -> dict[str, Any]:
         avatar_assets = self.get_avatar_assets()
-        idle_urls = self.avatar_bridge.get_cached_idle_urls(tuple(self.agents.keys()))
+        if self.uses_colab:
+            colab_idle = self.avatar_bridge.get_cached_idle_urls(tuple(self.agents.keys()))
+            idle_urls = {a: colab_idle.get(a, "") for a in self.agents}
+            talk_urls: dict[str, str] = {}
+        else:
+            idle_urls = {a: avatar_assets.get(a, {}).get("idle_video_url", "") for a in self.agents}
+            talk_urls = {a: avatar_assets.get(a, {}).get("talk_video_url", "") for a in self.agents}
         participants = [
             {
                 "id": "user",
@@ -370,8 +465,10 @@ class PanelOrchestrator:
                 "enabled": True,
                 "avatar_url": "",
                 "idle_video_url": "",
+                "talk_video_url": "",
             }
         ]
+        live = self.effective_voice_engine == "live"
         for agent_id, cfg in self.agents.items():
             pcfg = self.provider_configs[agent_id]
             meta = self.get_effective_agent_meta(agent_id)
@@ -382,11 +479,12 @@ class PanelOrchestrator:
                     "badge": meta["badge"],
                     "role": meta["role"],
                     "accent": cfg.accent,
-                    "mode": pcfg.mode,
-                    "model": pcfg.model,
+                    "mode": "live" if live else pcfg.mode,
+                    "model": self.gemini_live.model if live else pcfg.model,
                     "enabled": cfg.enabled,
                     "avatar_url": avatar_assets.get(agent_id, {}).get("url", ""),
                     "idle_video_url": idle_urls.get(agent_id, ""),
+                    "talk_video_url": talk_urls.get(agent_id, ""),
                 }
             )
 
@@ -397,8 +495,9 @@ class PanelOrchestrator:
             "active_phase": self.active_phase,
             "is_busy": self.is_busy,
             "scenario": self.scenario,
-            "panel_mode": self.get_panel_mode(),
-            "avatar_mode": self.avatar_bridge.mode,
+            "panel_mode": "live" if self.effective_voice_engine == "live" else self.get_panel_mode(),
+            "avatar_mode": self.avatar_mode,
+            "voice_engine": self.effective_voice_engine,
             "avatar_worker_url": self.avatar_bridge.url,
             "participants": participants,
             "caveman_rules": (
@@ -548,12 +647,475 @@ class PanelOrchestrator:
                     }
                 )
 
+    def _backup_provider_for(self, provider: BaseLLMProvider) -> BaseLLMProvider | None:
+        """Lokale `claude` CLI (Haiku) als back-up wanneer een API-provider faalt (bv. gratis limiet)."""
+        if provider.mode in ("cli", "mock"):
+            return None
+        if self._claude_cli_backup is None and resolve_cli_binary("claude"):
+            self._claude_cli_backup = CLIProvider(
+                ProviderConfig(agent_id="backup", mode="cli", api_vendor="claude", cli_binary="claude", model="haiku")
+            )
+        return self._claude_cli_backup
+
+    @property
+    def uses_colab(self) -> bool:
+        return self.avatar_engine == "colab" and self.avatar_bridge.is_configured()
+
     async def _execute_single_turn(
         self,
         agent_id: str,
         emit: EventCallback,
         wait_for_speech: bool = True,
     ) -> TimelineEntry:
+        if self.uses_colab:
+            return await self._execute_colab_turn(agent_id, emit, wait_for_speech)
+        return await self._execute_streaming_turn(agent_id, emit, wait_for_speech)
+
+    async def _execute_streaming_turn(
+        self,
+        agent_id: str,
+        emit: EventCallback,
+        wait_for_speech: bool = True,
+    ) -> TimelineEntry:
+        """Live-pijplijn: LLM streamt -> eerste zin direct naar TTS -> PCM-blokken naar de browser.
+
+        De browser speelt de blokken naadloos af via WebAudio en stuurt `speech_done` zodra het
+        laatste blok (na `audio_end`) is uitgespeeld. Zo hoort de gebruiker de eerste woorden
+        terwijl het LLM nog aan de rest van het antwoord schrijft.
+        """
+        agent = self.agents[agent_id]
+        meta = self.get_effective_agent_meta(agent_id)
+        provider = self.providers[agent_id]
+        language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
+        system_prompt = build_agent_system_prompt(agent, language=language, scenario=self.scenario)
+        turn_id = uuid.uuid4().hex[:10]
+        effective_agent = AgentConfig(
+            agent_id=agent.agent_id,
+            display_name=meta["name"],
+            role=meta["role"],
+            persona_prompt=agent.persona_prompt,
+            accent=agent.accent,
+            enabled=agent.enabled,
+        )
+
+        self.active_speaker = agent_id
+        self.active_phase = "thinking"
+        if wait_for_speech:
+            self._pending_speech_turn_id = turn_id
+            self._speech_done_event.clear()
+        await emit(
+            {
+                "type": "speaker_state",
+                "speaker": agent_id,
+                "speaker_name": meta["name"],
+                "phase": "thinking",
+                "turn_id": turn_id,
+                "is_busy": True,
+            }
+        )
+
+        timeline_snapshot = list(self.timeline)
+
+        if wait_for_speech and self.effective_voice_engine == "live":
+            live_entry = await self._execute_live_turn(
+                agent_id, meta, effective_agent, system_prompt, timeline_snapshot, turn_id, emit
+            )
+            if live_entry is not None:
+                return live_entry
+
+        used = {"mode": provider.mode, "model": provider.model_name}
+        segments: asyncio.Queue[str | None] = asyncio.Queue()
+        t_start = time.perf_counter()
+        timings: dict[str, float] = {}
+
+        async def produce() -> None:
+            """Leest LLM-deltas en zet volledige zinnen zo snel mogelijk in de wachtrij."""
+            buffer = ""
+            sentences = 0
+            produced_any = False
+            active_provider = provider
+
+            async def push(raw: str) -> None:
+                nonlocal sentences, produced_any
+                text = _clean_spoken(raw)
+                if not text:
+                    return
+                if not produced_any:
+                    text = enforce_caveman_limits(text, max_sentences=_MAX_SENTENCES)
+                    timings.setdefault("first_sentence", time.perf_counter() - t_start)
+                produced_any = True
+                sentences += 1
+                await segments.put(text)
+
+            async def run(llm: BaseLLMProvider) -> None:
+                nonlocal buffer
+                agen = llm.stream(effective_agent, system_prompt, timeline_snapshot)
+                try:
+                    async for delta in agen:
+                        timings.setdefault("first_token", time.perf_counter() - t_start)
+                        buffer += delta
+                        while sentences < _MAX_SENTENCES:
+                            match = _SENTENCE_END.search(buffer, _MIN_SEGMENT_CHARS)
+                            if not match:
+                                break
+                            await push(buffer[: match.end()])
+                            buffer = buffer[match.end():]
+                        if sentences >= _MAX_SENTENCES:
+                            buffer = ""
+                            break
+                    if buffer.strip() and sentences < _MAX_SENTENCES:
+                        await push(buffer)
+                finally:
+                    await agen.aclose()
+
+            try:
+                try:
+                    await run(provider)
+                except Exception as first_exc:  # noqa: BLE001
+                    backup = self._backup_provider_for(provider)
+                    if produced_any or backup is None:
+                        raise
+                    await emit(
+                        {
+                            "type": "notice",
+                            "level": "info",
+                            "message": f"{meta['name']}: {provider.mode} faalde ({first_exc}); "
+                            "overgeschakeld naar je lokale Claude CLI.",
+                        }
+                    )
+                    active_provider = backup
+                    used["mode"] = backup.mode
+                    used["model"] = backup.model_name
+                    await run(backup)
+            except Exception as exc:  # noqa: BLE001 - elke providerfout valt terug op simulatie
+                if produced_any or active_provider is self._mock_provider:
+                    await emit(
+                        {
+                            "type": "notice",
+                            "level": "warning",
+                            "message": f"{meta['name']} ({active_provider.mode}) brak af: {exc}",
+                        }
+                    )
+                else:
+                    await emit(
+                        {
+                            "type": "notice",
+                            "level": "warning",
+                            "message": f"{meta['name']} ({active_provider.mode}) faalde: {exc} — teruggevallen op simulatie.",
+                        }
+                    )
+                    fallback = await self._mock_provider.generate(
+                        effective_agent, system_prompt, timeline_snapshot
+                    )
+                    used["mode"] = "mock"
+                    used["model"] = self._mock_provider.model_name
+                    await push(fallback)
+            finally:
+                timings["llm_total"] = time.perf_counter() - t_start
+                await segments.put(None)
+
+        producer = asyncio.create_task(produce())
+        spoken: list[str] = []
+        seq = 0
+        audio_seconds = 0.0
+        first_audio_at: float | None = None
+        gemini_notice_sent = False
+
+        async def send_chunk(fmt: str, data: bytes, duration: float, sample_rate: int | None = None) -> None:
+            nonlocal seq, audio_seconds, first_audio_at
+            if first_audio_at is None:
+                first_audio_at = time.perf_counter()
+                timings["first_audio"] = first_audio_at - t_start
+                self.active_phase = "speaking"
+            seq += 1
+            audio_seconds += duration
+            payload: dict[str, Any] = {
+                "type": "audio_chunk",
+                "turn_id": turn_id,
+                "speaker": agent_id,
+                "speaker_name": meta["name"],
+                "seq": seq,
+                "format": fmt,
+                "data": base64.b64encode(data).decode("ascii"),
+            }
+            if sample_rate:
+                payload["sample_rate"] = sample_rate
+            await emit(payload)
+
+        try:
+            finished = False
+            while not finished:
+                item = await segments.get()
+                if item is None:
+                    break
+                batch = [item]
+                # Alles wat al klaarstaat in één TTS-verzoek bundelen (minder verzoeken = gratis tier sparen).
+                while not segments.empty():
+                    nxt = segments.get_nowait()
+                    if nxt is None:
+                        finished = True
+                        break
+                    batch.append(nxt)
+                text = " ".join(batch)
+                spoken.append(text)
+
+                await emit(
+                    {
+                        "type": "caption",
+                        "turn_id": turn_id,
+                        "speaker": agent_id,
+                        "speaker_name": meta["name"],
+                        "text": " ".join(spoken),
+                    }
+                )
+                if not wait_for_speech:
+                    continue
+
+                had_audio = False
+                if self.voice_engine == "gemini" and self.gemini_tts.is_available():
+                    voice, style = self.gemini_tts.resolve_voice(
+                        agent_id, self.scenario, self.gemini_voice_overrides
+                    )
+                    try:
+                        async for pcm in self.gemini_tts.stream_pcm(
+                            text, voice, style, model=self.gemini_tts_model
+                        ):
+                            had_audio = True
+                            await send_chunk("pcm_s16le", pcm, len(pcm) / (2 * PCM_SAMPLE_RATE), PCM_SAMPLE_RATE)
+                    except GeminiTTSUnavailable as exc:
+                        if not gemini_notice_sent and not had_audio:
+                            gemini_notice_sent = True
+                            await emit({"type": "notice", "level": "warning", "message": str(exc)})
+
+                if not had_audio:
+                    try:
+                        mp3, _ = await self.tts_service.synthesize(
+                            text=text,
+                            speaker=agent.agent_id,
+                            language=language,
+                            configured_voices=self.tts_settings.get("voices", {}),
+                            rate=self.tts_settings.get("rate", "+5%"),
+                            scenario=self.scenario,
+                        )
+                        await send_chunk("mp3", mp3, len(text) * 0.065)
+                    except Exception as exc:  # noqa: BLE001
+                        await emit(
+                            {
+                                "type": "notice",
+                                "level": "warning",
+                                "message": f"Geen stem beschikbaar voor dit stuk: {exc}",
+                            }
+                        )
+            await producer
+        finally:
+            if not producer.done():
+                producer.cancel()
+
+        response_text = " ".join(spoken).strip()
+        if not response_text:
+            response_text = "..."
+        entry = self._create_entry(
+            speaker=agent.agent_id,
+            speaker_name=meta["name"],
+            role=meta["role"],
+            text=response_text,
+            mode=used["mode"],
+            model=used["model"],
+        )
+        self.timeline.append(entry)
+
+        await emit(
+            {
+                "type": "message",
+                "entry": entry.to_dict(),
+                "turn_id": turn_id,
+                "await_speech": wait_for_speech and seq > 0,
+                "streamed": True,
+            }
+        )
+
+        print(
+            "[TIMING] eerste token: {ft:.2f}s | eerste zin: {fs:.2f}s | eerste audio: {fa:.2f}s | "
+            "LLM klaar: {lt:.2f}s | audio: {au:.1f}s  ({name} via {mode}, stem: {voice})".format(
+                ft=timings.get("first_token", -1),
+                fs=timings.get("first_sentence", -1),
+                fa=timings.get("first_audio", -1),
+                lt=timings.get("llm_total", -1),
+                au=audio_seconds,
+                name=meta["name"],
+                mode=used["mode"],
+                voice=self.voice_engine,
+            ),
+            flush=True,
+        )
+
+        if wait_for_speech and seq > 0:
+            await emit({"type": "audio_end", "turn_id": turn_id, "chunks": seq})
+            started = first_audio_at or time.perf_counter()
+            remaining = started + audio_seconds - time.perf_counter()
+            fallback_timeout = max(3.0, remaining) + 6.0
+            try:
+                await asyncio.wait_for(self._speech_done_event.wait(), timeout=fallback_timeout)
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                self._pending_speech_turn_id = None
+        else:
+            self._pending_speech_turn_id = None
+
+        return entry
+
+    async def _execute_live_turn(
+        self,
+        agent_id: str,
+        meta: dict[str, str],
+        agent: AgentConfig,
+        system_prompt: str,
+        timeline_snapshot: list[TimelineEntry],
+        turn_id: str,
+        emit: EventCallback,
+    ) -> TimelineEntry | None:
+        """Gemini Live: één verbinding denkt én spreekt. Geeft None terug als we moeten terugvallen."""
+        voice, style = self.gemini_tts.resolve_voice(agent_id, self.scenario, self.gemini_voice_overrides)
+        live_prompt = (
+            f"{system_prompt}\n\nVOICE & DELIVERY: {style} "
+            "Sound like a real person talking on a video call. Never read stage directions aloud."
+        )
+        user_text = (
+            f"Shared conversation timeline so far:\n{format_timeline_for_llm(timeline_snapshot)}\n\n"
+            f"It is your turn ({agent.display_name}) to speak right now. "
+            "Respond directly in character with 2 to 4 short spoken sentences and zero fluff."
+        )
+
+        t_start = time.perf_counter()
+        first_audio_at: float | None = None
+        audio_seconds = 0.0
+        seq = 0
+        transcript = ""
+
+        try:
+            async for kind, payload in self.gemini_live.speak(live_prompt, user_text, voice):
+                if kind == "audio":
+                    assert isinstance(payload, bytes)
+                    if first_audio_at is None:
+                        first_audio_at = time.perf_counter()
+                        self.active_phase = "speaking"
+                    seq += 1
+                    audio_seconds += len(payload) / (2 * PCM_SAMPLE_RATE)
+                    await emit(
+                        {
+                            "type": "audio_chunk",
+                            "turn_id": turn_id,
+                            "speaker": agent_id,
+                            "speaker_name": meta["name"],
+                            "seq": seq,
+                            "format": "pcm_s16le",
+                            "sample_rate": PCM_SAMPLE_RATE,
+                            "data": base64.b64encode(payload).decode("ascii"),
+                        }
+                    )
+                else:
+                    transcript += str(payload)
+                    await emit(
+                        {
+                            "type": "caption",
+                            "turn_id": turn_id,
+                            "speaker": agent_id,
+                            "speaker_name": meta["name"],
+                            "text": re.sub(r"\s+", " ", transcript).strip(),
+                        }
+                    )
+        except GeminiLiveUnavailable as exc:
+            if seq == 0:
+                await emit(
+                    {
+                        "type": "notice",
+                        "level": "warning",
+                        "message": f"Gemini Live niet beschikbaar ({exc}); terugval op tekstmodel + stem.",
+                    }
+                )
+                return None
+            await emit({"type": "notice", "level": "warning", "message": f"Gemini Live brak af: {exc}"})
+
+        if seq == 0:
+            return None
+
+        text = re.sub(r"\s+", " ", transcript).strip() or "..."
+        entry = self._create_entry(
+            speaker=agent_id,
+            speaker_name=meta["name"],
+            role=meta["role"],
+            text=text,
+            mode="live",
+            model=self.gemini_live.model,
+        )
+        self.timeline.append(entry)
+        await emit(
+            {
+                "type": "message",
+                "entry": entry.to_dict(),
+                "turn_id": turn_id,
+                "await_speech": True,
+                "streamed": True,
+            }
+        )
+        print(
+            f"[TIMING] Gemini Live | eerste audio: {(first_audio_at or t_start) - t_start:.2f}s | "
+            f"klaar: {time.perf_counter() - t_start:.2f}s | audio: {audio_seconds:.1f}s  ({meta['name']}, stem: {voice})",
+            flush=True,
+        )
+
+        await emit({"type": "audio_end", "turn_id": turn_id, "chunks": seq})
+        remaining = (first_audio_at or time.perf_counter()) + audio_seconds - time.perf_counter()
+        try:
+            await asyncio.wait_for(self._speech_done_event.wait(), timeout=max(3.0, remaining) + 6.0)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            self._pending_speech_turn_id = None
+        return entry
+
+    async def preview_voice(self, agent_id: str, voice: str | None = None, style: str | None = None) -> bytes:
+        """Laat een panellid één korte zin zeggen via Gemini Live en geeft een WAV terug."""
+        import io
+        import wave
+
+        if agent_id not in self.agents:
+            raise ValueError(f"Onbekende deelnemer: {agent_id}")
+        default_voice, default_style = self.gemini_tts.resolve_voice(
+            agent_id, self.scenario, self.gemini_voice_overrides
+        )
+        voice = (voice or default_voice).strip()
+        style = (style or default_style).strip()
+        meta = self.get_effective_agent_meta(agent_id)
+        language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
+        system_prompt = build_agent_system_prompt(self.agents[agent_id], language=language, scenario=self.scenario)
+        prompt = f"{system_prompt}\n\nVOICE & DELIVERY: {style} Sound like a real person on a video call."
+        user_text = (
+            f"Voice check before the call starts: as {meta['name']}, say two short in-character sentences "
+            "to your crew about tonight's plan."
+        )
+        pcm = b""
+        async for kind, payload in self.gemini_live.speak(prompt, user_text, voice):
+            if kind == "audio" and isinstance(payload, bytes):
+                pcm += payload
+        if not pcm:
+            raise GeminiLiveUnavailable("Geen audio ontvangen.")
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(PCM_SAMPLE_RATE)
+            wav.writeframes(pcm)
+        return buf.getvalue()
+
+    async def _execute_colab_turn(
+        self,
+        agent_id: str,
+        emit: EventCallback,
+        wait_for_speech: bool = True,
+    ) -> TimelineEntry:
+        """Legacy-pad (v4.2): volledige tekst -> edge-tts MP3 -> Colab Wav2Lip MP4."""
         agent = self.agents[agent_id]
         meta = self.get_effective_agent_meta(agent_id)
         provider = self.providers[agent_id]

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Roundtable v4 — AI Discussiepanel</title>
+  <title>Roundtable v5 — AI Discussiepanel</title>
   <script>
     (function () {
       try {
@@ -119,6 +119,7 @@
             <div class="tile-media">
               <img class="avatar-portrait avatar-alive" id="portrait-gemini" src="/static/assets/avatars/gemini.jpg" alt="Portret van AI-deelnemer Gemini" />
               <video class="idle-video hidden" id="idle-gemini" autoplay loop muted playsinline></video>
+              <video class="talk-video" id="talk-gemini" loop muted playsinline preload="auto"></video>
               <video class="colab-video" id="video-gemini" playsinline></video>
               <canvas class="voice-visualizer" id="viz-gemini" aria-hidden="true"></canvas>
             </div>
@@ -151,6 +152,7 @@
             <div class="tile-media">
               <img class="avatar-portrait avatar-alive" id="portrait-claude" src="/static/assets/avatars/claude.jpg" alt="Portret van AI-deelnemer Claude" />
               <video class="idle-video hidden" id="idle-claude" autoplay loop muted playsinline></video>
+              <video class="talk-video" id="talk-claude" loop muted playsinline preload="auto"></video>
               <video class="colab-video" id="video-claude" playsinline></video>
               <canvas class="voice-visualizer" id="viz-claude" aria-hidden="true"></canvas>
             </div>
@@ -183,6 +185,7 @@
             <div class="tile-media">
               <img class="avatar-portrait avatar-alive" id="portrait-custom" src="/static/assets/avatars/custom.jpg" alt="Portret van 3e AI-deelnemer" />
               <video class="idle-video hidden" id="idle-custom" autoplay loop muted playsinline></video>
+              <video class="talk-video" id="talk-custom" loop muted playsinline preload="auto"></video>
               <video class="colab-video" id="video-custom" playsinline></video>
               <canvas class="voice-visualizer" id="viz-custom" aria-hidden="true"></canvas>
             </div>
@@ -214,14 +217,14 @@
         <!-- Live STT dicteer-banner -->
         <div class="stt-banner hidden" id="sttBanner">
           <span class="stt-pulse"></span>
-          <span id="sttBannerText">Microfoon actief — spreek vrijuit (1,8s stilte = verzenden)...</span>
+          <span id="sttBannerText">Microfoon actief — spreek vrijuit (1,1s stilte = verzenden)...</span>
         </div>
 
         <!-- Zwevende Microsoft Teams Control Toolbar -->
         <nav class="floating-toolbar" aria-label="Vergaderbediening">
           <!-- Microfoon (Continuous Auto-Flow STT) + Live geluidsmeter -->
           <div class="mic-control-wrap">
-            <button type="button" class="tool-btn" id="btnMic" title="Microfoon aan/uit (Auto-Flow na 1,8s stilte)">
+            <button type="button" class="tool-btn" id="btnMic" title="Microfoon aan/uit (Auto-Flow na 1,1s stilte)">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
@@ -264,7 +267,7 @@
           </button>
 
           <!-- Auto-Flow schakelaar (standaard AAN) -->
-          <button type="button" class="tool-btn is-on" id="btnAutoFlow" title="Auto-Flow: Enter of 1,8s spraakstilte start automatisch de AI-ronde">
+          <button type="button" class="tool-btn is-on" id="btnAutoFlow" title="Auto-Flow: Enter of 1,1s spraakstilte start automatisch de AI-ronde">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
             </svg>
@@ -434,13 +437,55 @@
             </select>
           </div>
           <p class="field-hint">
-            In <strong>GTA VI Mode</strong> spreken Jason (<code>en-US-ChristopherNeural</code>) en Lucia (<code>en-US-JennyNeural</code>) informeel Amerikaans Engels als criminele partners in Vice City.
+            In <strong>GTA VI Mode</strong> spreken Jason en Lucia informeel Amerikaans Engels als criminele partners in Vice City.
+          </p>
+        </fieldset>
+
+        <!-- Live stem & avatar-engine -->
+        <fieldset class="settings-section">
+          <legend>Live stem &amp; avatar</legend>
+          <div class="settings-grid-3">
+            <div class="field-group">
+              <label class="field-label" for="selectVoiceEngine">Stem-engine</label>
+              <select id="selectVoiceEngine">
+                <option value="live">Gemini Live: denkt + spreekt in één keer (gratis, snelst)</option>
+                <option value="gemini">Tekstmodel + Gemini TTS (gratis, max ~10/dag)</option>
+                <option value="edge">edge-tts (gratis, zonder key)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="selectAvatarEngine">Avatar-engine</label>
+              <select id="selectAvatarEngine">
+                <option value="live">Live (portret / video-loops, geen vertraging)</option>
+                <option value="colab">Colab Wav2Lip (legacy, traag)</option>
+              </select>
+            </div>
+          </div>
+          <div class="voice-pick-row" style="margin-top: 10px;">
+            <label class="field-label" for="liveVoice-gemini">Stem Jason</label>
+            <div class="input-with-action">
+              <select id="liveVoice-gemini" class="live-voice-select" data-agent="gemini"></select>
+              <button type="button" class="btn-secondary btn-voice-preview" data-agent="gemini">&#9654; Beluister</button>
+            </div>
+            <textarea id="liveStyle-gemini" class="live-style-input" data-agent="gemini" rows="2" style="width: 100%; margin-top: 6px;" placeholder="Regie: accent, leeftijd, tempo, houding..."></textarea>
+          </div>
+          <div class="voice-pick-row" style="margin-top: 10px;">
+            <label class="field-label" for="liveVoice-claude">Stem Lucia</label>
+            <div class="input-with-action">
+              <select id="liveVoice-claude" class="live-voice-select" data-agent="claude"></select>
+              <button type="button" class="btn-secondary btn-voice-preview" data-agent="claude">&#9654; Beluister</button>
+            </div>
+            <textarea id="liveStyle-claude" class="live-style-input" data-agent="claude" rows="2" style="width: 100%; margin-top: 6px;" placeholder="Regie: accent, leeftijd, tempo, houding..."></textarea>
+          </div>
+          <p class="field-hint" id="voiceEngineHint">
+            Gemini Live en Gemini TTS gebruiken <code>GEMINI_API_KEY</code> uit <code>.env</code> (gratis tier). Bij een fout of limiet valt de app automatisch terug op het tekstmodel + edge-tts.
+            Video-loops: zet <code>gemini_idle.mp4</code>, <code>gemini_talk.mp4</code>, <code>claude_idle.mp4</code> en <code>claude_talk.mp4</code> in <code>frontend/assets/avatars/</code> (zie README).
           </p>
         </fieldset>
 
         <!-- Fotorealistische Portretten (assets/avatars/) + Colab GPU Worker -->
         <fieldset class="settings-section">
-          <legend>Avatars: Piste 1 (Colab MuseTalk GPU) &amp; Piste 2 (Lokaal Portret)</legend>
+          <legend>Portretten &amp; (legacy) Colab GPU-worker</legend>
           <div class="portrait-upload-grid">
             <div class="portrait-upload-card">
               <img class="portrait-thumb" id="thumb-gemini" src="/static/assets/avatars/gemini.jpg" alt="Gemini portret" />
@@ -482,12 +527,12 @@
               <input
                 type="url"
                 id="inputAvatarWorkerUrl"
-                placeholder="https://voorbeeld.trycloudflare.com (leeg = lokale Piste 2)"
+                placeholder="https://voorbeeld.loca.lt (alleen voor Avatar-engine: Colab)"
               />
               <button type="button" class="btn-secondary" id="btnTestColab">Test</button>
             </div>
             <p class="field-hint" id="colabTestResult">
-              Zonder Colab-URL draait Piste 2 (fotorealistisch portret + live audio-visualizer). Met Colab-URL schakelt Roundtable automatisch naar MuseTalk lip-sync MP4.
+              Wordt alleen gebruikt als de Avatar-engine op "Colab Wav2Lip (legacy)" staat.
             </p>
           </div>
         </fieldset>
@@ -501,13 +546,14 @@
               <select id="geminiMode" data-agent="gemini" class="provider-mode-select">
                 <option value="mock">Simulatie (Mock)</option>
                 <option value="cli">Lokale CLI (`gemini`)</option>
-                <option value="api">Directe API (Gemini)</option>
+                <option value="api_gemini">Gratis Gemini API (AI Studio-key)</option>
+                <option value="api_claude">Directe API (Anthropic, betaald)</option>
                 <option value="openai_compatible">OpenAI-compatible (Ollama/Custom)</option>
               </select>
             </div>
             <div class="field-group">
               <label class="field-label" for="geminiModel">Modelnaam</label>
-              <input type="text" id="geminiModel" placeholder="gemini-2.5-flash" />
+              <input type="text" id="geminiModel" placeholder="gemini-3.5-flash-lite / haiku" />
             </div>
             <div class="field-group field-key-gemini">
               <label class="field-label" for="geminiApiKey">API-key / OAuth</label>
@@ -529,13 +575,14 @@
               <select id="claudeMode" data-agent="claude" class="provider-mode-select">
                 <option value="mock">Simulatie (Mock)</option>
                 <option value="cli">Lokale CLI (`claude`)</option>
-                <option value="api">Directe API (Anthropic)</option>
+                <option value="api_gemini">Gratis Gemini API (AI Studio-key)</option>
+                <option value="api_claude">Directe API (Anthropic, betaald)</option>
                 <option value="openai_compatible">OpenAI-compatible (Ollama/Custom)</option>
               </select>
             </div>
             <div class="field-group">
               <label class="field-label" for="claudeModel">Modelnaam</label>
-              <input type="text" id="claudeModel" placeholder="claude-sonnet-4-20250514" />
+              <input type="text" id="claudeModel" placeholder="gemini-3.5-flash-lite / haiku" />
             </div>
             <div class="field-group field-key-claude">
               <label class="field-label" for="claudeApiKey">API-key / OAuth</label>

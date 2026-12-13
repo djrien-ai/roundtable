@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+import json
+import os
+
 import httpx
 
 from backend.models import (
@@ -20,7 +24,7 @@ class DirectAPIProvider(BaseLLMProvider):
     mode = "api"
 
     DEFAULT_MODELS = {
-        "gemini": "gemini-2.5-flash",
+        "gemini": "gemini-3.5-flash-lite",
         "claude": "claude-sonnet-4-20250514",
         "openai": "gpt-4o-mini",
     }
@@ -37,8 +41,7 @@ class DirectAPIProvider(BaseLLMProvider):
         system_prompt: str,
         timeline: list[TimelineEntry],
     ) -> str:
-        api_key = self.config.api_key.strip()
-        oauth_token = self.config.oauth_token.strip()
+        api_key, oauth_token = self._credentials()
 
         if not api_key and not oauth_token:
             raise ProviderError(
@@ -63,6 +66,90 @@ class DirectAPIProvider(BaseLLMProvider):
 
         return enforce_caveman_limits(raw, max_sentences=4)
 
+    def _credentials(self) -> tuple[str, str]:
+        api_key = self.config.api_key.strip()
+        oauth_token = self.config.oauth_token.strip()
+        # Een gratis AI Studio-key in `.env` werkt voor élk panellid dat vendor `gemini` gebruikt.
+        if self.vendor == "gemini" and not api_key and not oauth_token:
+            api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        return api_key, oauth_token
+
+    def _gemini_generation_config(self) -> dict:
+        # Gemini 3.x: denken zo laag mogelijk voor snelle gespreksbeurten.
+        level = "minimal" if "lite" in self.model_name else "low"
+        return {
+            "temperature": 0.8,
+            "maxOutputTokens": 400,
+            "thinkingConfig": {"thinkingLevel": level},
+        }
+
+    async def stream(
+        self,
+        agent: AgentConfig,
+        system_prompt: str,
+        timeline: list[TimelineEntry],
+    ) -> AsyncIterator[str]:
+        """Echte streaming voor Gemini (SSE); andere vendors vallen terug op `generate()`."""
+        if self.vendor != "gemini":
+            yield await self.generate(agent, system_prompt, timeline)
+            return
+
+        api_key, oauth_token = self._credentials()
+        if not api_key and not oauth_token:
+            raise ProviderError(
+                f"Geen GEMINI_API_KEY gevonden voor {agent.display_name}. "
+                "Maak gratis een key aan op https://aistudio.google.com/apikey en zet hem in `.env`."
+            )
+
+        transcript = format_timeline_for_llm(timeline)
+        user_prompt = (
+            f"Shared conversation timeline so far:\n{transcript}\n\n"
+            f"It is your turn ({agent.display_name}) to speak right now. "
+            "Respond directly in character with 2 to 4 short spoken sentences and zero fluff."
+        )
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model_name}:streamGenerateContent"
+        )
+        headers = {"Content-Type": "application/json"}
+        params = {"alt": "sse"}
+        if oauth_token and not api_key:
+            headers["Authorization"] = f"Bearer {oauth_token}"
+        else:
+            params["key"] = api_key
+        body = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": self._gemini_generation_config(),
+        }
+
+        produced = False
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                async with client.stream("POST", url, headers=headers, params=params, json=body) as resp:
+                    if resp.status_code >= 400:
+                        snippet = (await resp.aread())[:260].decode("utf-8", errors="replace")
+                        raise ProviderError(f"Gemini API fout ({resp.status_code}): {snippet}")
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        try:
+                            data = json.loads(line[5:])
+                        except ValueError:
+                            continue
+                        candidates = data.get("candidates") or [{}]
+                        parts = (candidates[0].get("content") or {}).get("parts") or []
+                        for part in parts:
+                            text = part.get("text") if isinstance(part, dict) else None
+                            if text and not part.get("thought"):
+                                produced = True
+                                yield text
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Netwerkfout richting Gemini API: {exc}") from exc
+
+        if not produced:
+            raise ProviderError("Gemini API gaf een leeg antwoord terug.")
+
     async def _call_gemini(
         self,
         system_prompt: str,
@@ -84,7 +171,7 @@ class DirectAPIProvider(BaseLLMProvider):
         body = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {"temperature": 0.6, "maxOutputTokens": 260},
+            "generationConfig": self._gemini_generation_config(),
         }
 
         data = await self._post_json(url, headers, body, params=params, label="Gemini API")

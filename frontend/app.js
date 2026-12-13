@@ -3,13 +3,14 @@
 
   const THEME_KEY = "roundtable_theme";
   const AUTOFLOW_KEY = "roundtable_autoflow";
-  const STT_SILENCE_MS = 1800;
+  const STT_SILENCE_MS = 1100;
 
   const MODE_LABELS = {
     mock: "Simulatie",
     cli: "CLI",
     api: "API",
     openai_compatible: "Custom / Ollama",
+    live: "Gemini Live",
   };
 
   const STARTER_PRESETS = {
@@ -88,6 +89,12 @@
     currentSpeechTurnId: null,
     currentSpeakingAgent: null,
     speechWatchdog: null,
+
+    // Live streaming-audio (PCM/MP3-blokken via WebSocket -> naadloos WebAudio)
+    streamGain: null,
+    streamAnalyser: null,
+    pendingTurnId: null,
+    finishedTurnIds: new Set(),
 
     // Hands-free STT (Auto-Flow microfoon) + live audio-niveaumeter
     micModeActive: false,
@@ -230,6 +237,8 @@
   const inputSpeechRate = document.getElementById("inputSpeechRate");
   const speechRateValue = document.getElementById("speechRateValue");
 
+  const selectVoiceEngine = document.getElementById("selectVoiceEngine");
+  const selectAvatarEngine = document.getElementById("selectAvatarEngine");
   const inputAvatarWorkerUrl = document.getElementById("inputAvatarWorkerUrl");
   const btnTestColab = document.getElementById("btnTestColab");
   const colabTestResult = document.getElementById("colabTestResult");
@@ -340,7 +349,7 @@
     syncAutoFlowUI();
     showToast(
       state.autoFlow
-        ? "Auto-Flow AAN: Enter of 1,8s spraakstilte start automatisch de ronde."
+        ? "Auto-Flow AAN: Enter of 1,1s spraakstilte start automatisch de ronde."
         : "Auto-Flow UIT: geef handmatig beurten via de balk."
     );
   });
@@ -460,6 +469,10 @@
       window.speechSynthesis.cancel();
     }
 
+    if (state.currentSpeechTurnId) state.finishedTurnIds.add(state.currentSpeechTurnId);
+    if (state.pendingTurnId) state.finishedTurnIds.add(state.pendingTurnId);
+    resetStreamPlayback();
+
     avatarStage.clearAll();
     state.currentSpeechTurnId = null;
     state.currentSpeakingAgent = null;
@@ -475,6 +488,8 @@
     if (!turnId || state.currentSpeechTurnId !== turnId) {
       return;
     }
+    state.finishedTurnIds.add(turnId);
+    if (streamPlayback.turnId === turnId) resetStreamPlayback();
     const prevSpeaker = state.currentSpeakingAgent;
     state.currentSpeechTurnId = null;
     state.currentSpeakingAgent = null;
@@ -490,9 +505,9 @@
     sendPayload({ action: "speech_done", turn_id: turnId, reason });
   }
 
-  function startAnalyserVisualizer(speakerId, turnId, synthetic = false) {
+  function startAnalyserVisualizer(speakerId, turnId, synthetic = false, analyserOverride = null) {
     stopVisualizerLoop();
-    const analyser = !synthetic ? state.analyserNode : null;
+    const analyser = !synthetic ? analyserOverride || state.analyserNode : null;
     const buf = analyser ? new Uint8Array(analyser.fftSize) : null;
 
     const tick = (now) => {
@@ -728,6 +743,171 @@
   }
 
   // =========================================================================
+  // Live streaming-audio: backend stuurt PCM (Gemini TTS) of MP3 (edge-tts fallback)
+  // in blokken; wij plannen ze naadloos achter elkaar in WebAudio. De spreekring en
+  // avatar-animatie starten exact op het moment dat het eerste blok hoorbaar wordt.
+  // =========================================================================
+  const streamPlayback = {
+    turnId: null,
+    speaker: null,
+    speakerName: "",
+    nextTime: 0,
+    sources: new Set(),
+    ended: false,
+    started: false,
+    chain: Promise.resolve(),
+    startTimer: null,
+    endWatchdog: null,
+  };
+
+  function ensureStreamGraph() {
+    const ctx = ensureAudioGraph();
+    if (!ctx) return null;
+    if (!state.streamGain) {
+      state.streamGain = ctx.createGain();
+      state.streamAnalyser = ctx.createAnalyser();
+      state.streamAnalyser.fftSize = 256;
+      state.streamAnalyser.smoothingTimeConstant = 0.5;
+      // Analyser vóór de volumeregeling: de avatar beweegt ook mee als de stem gedempt is.
+      state.streamAnalyser.connect(state.streamGain);
+      state.streamGain.connect(ctx.destination);
+    }
+    state.streamGain.gain.value = state.ttsMuted ? 0 : 1;
+    return ctx;
+  }
+
+  function resetStreamPlayback() {
+    if (streamPlayback.startTimer) clearTimeout(streamPlayback.startTimer);
+    if (streamPlayback.endWatchdog) clearTimeout(streamPlayback.endWatchdog);
+    streamPlayback.sources.forEach((src) => {
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        // al gestopt
+      }
+    });
+    streamPlayback.sources.clear();
+    streamPlayback.turnId = null;
+    streamPlayback.speaker = null;
+    streamPlayback.nextTime = 0;
+    streamPlayback.ended = false;
+    streamPlayback.started = false;
+    streamPlayback.chain = Promise.resolve();
+    streamPlayback.startTimer = null;
+    streamPlayback.endWatchdog = null;
+  }
+
+  function base64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function beginStreamTurn(data) {
+    if (streamPlayback.turnId === data.turn_id) return true;
+    if (state.finishedTurnIds.has(data.turn_id)) return false;
+    if (state.currentSpeechTurnId && state.currentSpeechTurnId !== data.turn_id) {
+      stopAllMedia();
+    }
+    resetStreamPlayback();
+    streamPlayback.turnId = data.turn_id;
+    streamPlayback.speaker = data.speaker;
+    streamPlayback.speakerName = data.speaker_name || "";
+    state.currentSpeechTurnId = data.turn_id;
+    state.currentSpeakingAgent = data.speaker;
+    return true;
+  }
+
+  function scheduleStreamBuffer(turnId, buffer) {
+    const ctx = state.audioCtx;
+    if (!ctx || streamPlayback.turnId !== turnId) return;
+    // Kleine jitterbuffer bij het eerste blok: Gemini Live streamt ~realtime, zo vermijden we haperingen.
+    const lead = streamPlayback.started ? 0.04 : 0.22;
+    const startAt = Math.max(ctx.currentTime + lead, streamPlayback.nextTime);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(state.streamAnalyser);
+    src.onended = () => {
+      streamPlayback.sources.delete(src);
+      maybeFinishStream(turnId);
+    };
+    src.start(startAt);
+    streamPlayback.sources.add(src);
+    streamPlayback.nextTime = startAt + buffer.duration;
+
+    if (!streamPlayback.started) {
+      streamPlayback.started = true;
+      const delayMs = Math.max(0, (startAt - ctx.currentTime) * 1000);
+      const speaker = streamPlayback.speaker;
+      const name = streamPlayback.speakerName;
+      streamPlayback.startTimer = setTimeout(() => {
+        if (state.currentSpeechTurnId !== turnId) return;
+        setTilePhase(speaker, "speaking", name);
+        startAnalyserVisualizer(speaker, turnId, false, state.streamAnalyser);
+      }, delayMs);
+    }
+  }
+
+  function handleAudioChunk(data) {
+    if (!data.turn_id || !data.data) return;
+    if (!beginStreamTurn(data)) return;
+    const ctx = ensureStreamGraph();
+    if (!ctx) return;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const turnId = data.turn_id;
+    const bytes = base64ToBytes(data.data);
+
+    if (data.format === "pcm_s16le") {
+      const samples = new Int16Array(bytes.buffer, 0, Math.floor(bytes.byteLength / 2));
+      const rate = Number(data.sample_rate) || 24000;
+      const buffer = ctx.createBuffer(1, samples.length, rate);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+      streamPlayback.chain = streamPlayback.chain.then(() => scheduleStreamBuffer(turnId, buffer));
+    } else {
+      streamPlayback.chain = streamPlayback.chain.then(() =>
+        ctx
+          .decodeAudioData(bytes.buffer.slice(0))
+          .then((buffer) => scheduleStreamBuffer(turnId, buffer))
+          .catch(() => {})
+      );
+    }
+  }
+
+  function maybeFinishStream(turnId) {
+    if (
+      streamPlayback.turnId === turnId &&
+      streamPlayback.ended &&
+      streamPlayback.sources.size === 0
+    ) {
+      confirmSpeechDone(turnId, "stream_ended");
+    }
+  }
+
+  function handleAudioEnd(data) {
+    if (streamPlayback.turnId !== data.turn_id) return;
+    const turnId = data.turn_id;
+    streamPlayback.chain.then(() => {
+      if (streamPlayback.turnId !== turnId) return;
+      streamPlayback.ended = true;
+      const ctx = state.audioCtx;
+      const remainingMs = ctx ? Math.max(0, (streamPlayback.nextTime - ctx.currentTime) * 1000) : 0;
+      streamPlayback.endWatchdog = setTimeout(
+        () => confirmSpeechDone(turnId, "stream_watchdog"),
+        remainingMs + 2500
+      );
+      maybeFinishStream(turnId);
+    });
+  }
+
+  // Ontgrendel WebAudio bij de eerste klik/toets (autoplay-beleid van browsers).
+  ["pointerdown", "keydown"].forEach((evt) =>
+    document.addEventListener(evt, () => ensureStreamGraph(), { once: true, capture: true })
+  );
+
+  // =========================================================================
   // Hands-Free Auto-Flow Microfoon + Live Niveaumeter + Volledige Foutmeldingen
   // =========================================================================
   async function startMicLevelMeter() {
@@ -865,7 +1045,7 @@
       state.isRecognizing = true;
       sttBanner.classList.remove("is-error");
       sttBannerText.textContent = state.autoFlow
-        ? `Microfoon actief (${recLang}) — spreek vrijuit (1,8s stilte = automatisch versturen)...`
+        ? `Microfoon actief (${recLang}) — spreek vrijuit (1,1s stilte = automatisch versturen)...`
         : `Microfoon actief (${recLang}) — spreek je bericht in...`;
       sttBanner.classList.remove("hidden");
       setTilePhase("user", "speaking", "Jij");
@@ -888,7 +1068,7 @@
       messageInput.value = cleaned;
       autoResizeInput();
 
-      // Reset de 1,8s stilte-timer betrouwbaar bij elke herkende verandering
+      // Reset de 1,1s stilte-timer betrouwbaar bij elke herkende verandering
       if (cleaned !== state.sttLastText) {
         state.sttLastText = cleaned;
         clearSttSilenceTimer();
@@ -1188,13 +1368,18 @@
     } else if (pm === "hybrid") {
       panelModeBadge.textContent = "Hybride modus";
       panelModeBadge.classList.add("live");
+    } else if (pm === "live") {
+      panelModeBadge.textContent = "Gemini Live · denkt + spreekt";
+      panelModeBadge.classList.add("live");
     } else {
       panelModeBadge.textContent = "Live modus";
       panelModeBadge.classList.add("live");
     }
 
     const isColab = data.avatar_mode === "colab";
-    avatarModeBadge.textContent = isColab ? "Piste 1 · Wav2Lip GPU" : "Piste 2 · Lokaal";
+    const voiceLabel =
+      data.voice_engine === "live" ? "Gemini Live" : data.voice_engine === "gemini" ? "Gemini TTS" : "edge-tts";
+    avatarModeBadge.textContent = isColab ? "Colab · Wav2Lip GPU" : `Live · ${voiceLabel}`;
     avatarModeBadge.classList.toggle("colab", isColab);
 
     let customActive = false;
@@ -1232,6 +1417,7 @@
 
         if (p.id !== "user") {
           avatarStage.updateIdleVideo(p.id, p.idle_video_url || "");
+          avatarStage.updateTalkVideo(p.id, p.talk_video_url || "");
         }
 
         if (p.id === "custom") {
@@ -1418,6 +1604,83 @@
     });
   });
 
+  // Stemkiezer (Gemini Live / TTS): prebuilt stem + vrije regie per panellid, met stemproef.
+  function renderLiveVoicePickers(s) {
+    const catalog = s.gemini_voice_catalog || {};
+    const chosen = s.gemini_voices || {};
+    document.querySelectorAll(".live-voice-select").forEach((sel) => {
+      const agent = sel.dataset.agent;
+      const current = (chosen[agent] && chosen[agent].voice) || "";
+      const groups = agent === "claude" ? ["female", "male"] : ["male", "female"];
+      sel.innerHTML = "";
+      groups.forEach((g) => {
+        const og = document.createElement("optgroup");
+        og.label = g === "male" ? "Mannelijk" : "Vrouwelijk";
+        (catalog[g] || []).forEach((v) => {
+          const opt = document.createElement("option");
+          opt.value = v.id;
+          opt.textContent = v.label;
+          og.appendChild(opt);
+        });
+        sel.appendChild(og);
+      });
+      if (current) sel.value = current;
+      const styleEl = document.getElementById(`liveStyle-${agent}`);
+      if (styleEl) styleEl.value = (chosen[agent] && chosen[agent].style) || "";
+    });
+  }
+
+  function collectLiveVoices() {
+    const out = {};
+    document.querySelectorAll(".live-voice-select").forEach((sel) => {
+      const agent = sel.dataset.agent;
+      const styleEl = document.getElementById(`liveStyle-${agent}`);
+      out[agent] = { voice: sel.value, style: styleEl ? styleEl.value.trim() : "" };
+    });
+    return out;
+  }
+
+  let previewAudio = null;
+  document.querySelectorAll(".btn-voice-preview").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const agent = btn.dataset.agent;
+      const choice = collectLiveVoices()[agent] || {};
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Bezig...";
+      try {
+        const resp = await fetch("/api/voice_preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agent, voice: choice.voice, style: choice.style || null }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        if (previewAudio) previewAudio.pause();
+        previewAudio = new Audio(URL.createObjectURL(blob));
+        await previewAudio.play();
+      } catch (err) {
+        showToast(`Stemproef mislukt: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+      }
+    });
+  });
+
+  // De keuzelijst combineert modus + API-vendor ("api_gemini" / "api_claude").
+  function toModeOption(cfg) {
+    const mode = cfg.mode || "mock";
+    if (mode !== "api") return mode;
+    return cfg.api_vendor === "claude" || cfg.api_vendor === "openai" ? "api_claude" : "api_gemini";
+  }
+
+  function fromModeOption(value) {
+    if (value === "api_gemini") return { mode: "api", api_vendor: "gemini" };
+    if (value === "api_claude") return { mode: "api", api_vendor: "claude" };
+    return { mode: value, api_vendor: undefined };
+  }
+
   function updateProviderFieldVisibility(agentId, mode) {
     const baseUrlWrap = document.querySelector(`.field-baseurl-${agentId}`);
     const keyWrap = document.querySelector(`.field-key-${agentId}`);
@@ -1459,22 +1722,25 @@
       modalScenarioSelect.value = s.scenario || state.scenario || "standard";
     }
     inputAvatarWorkerUrl.value = s.avatar_worker_url || "";
+    if (selectVoiceEngine) selectVoiceEngine.value = s.voice_engine || "live";
+    if (selectAvatarEngine) selectAvatarEngine.value = s.avatar_engine || "live";
+    renderLiveVoicePickers(s);
 
     const g = providers.gemini || {};
-    geminiMode.value = g.mode || "mock";
-    geminiModel.value = g.model || "gemini-2.5-flash";
+    geminiMode.value = toModeOption(g);
+    geminiModel.value = g.model || "gemini-3.5-flash-lite";
     geminiBaseUrl.value = g.base_url || "http://localhost:11434/v1";
     chipGeminiStatus.textContent = (MODE_LABELS[g.mode] || "Simulatie") + (g.has_api_key ? " · key ok" : "");
     chipGeminiStatus.classList.toggle("live", g.mode && g.mode !== "mock");
-    updateProviderFieldVisibility("gemini", geminiMode.value);
+    updateProviderFieldVisibility("gemini", fromModeOption(geminiMode.value).mode);
 
     const c = providers.claude || {};
-    claudeMode.value = c.mode || "mock";
-    claudeModel.value = c.model || "claude-sonnet-4-20250514";
+    claudeMode.value = toModeOption(c);
+    claudeModel.value = c.model || "gemini-3.5-flash-lite";
     claudeBaseUrl.value = c.base_url || "http://localhost:11434/v1";
     chipClaudeStatus.textContent = (MODE_LABELS[c.mode] || "Simulatie") + (c.has_api_key ? " · key ok" : "");
     chipClaudeStatus.classList.toggle("live", c.mode && c.mode !== "mock");
-    updateProviderFieldVisibility("claude", claudeMode.value);
+    updateProviderFieldVisibility("claude", fromModeOption(claudeMode.value).mode);
 
     const cu = providers.custom || {};
     customEnabled.checked = Boolean(cu.enabled);
@@ -1508,7 +1774,9 @@
   }
 
   document.querySelectorAll(".provider-mode-select").forEach((sel) => {
-    sel.addEventListener("change", () => updateProviderFieldVisibility(sel.dataset.agent, sel.value));
+    sel.addEventListener("change", () =>
+      updateProviderFieldVisibility(sel.dataset.agent, fromModeOption(sel.value).mode)
+    );
   });
 
   selectTtsLanguage.addEventListener("change", () => renderNeuralVoiceSelects(selectTtsLanguage.value));
@@ -1540,6 +1808,9 @@
     const rateVal = Number(inputSpeechRate.value) || 1.05;
     const payload = {
       avatar_worker_url: inputAvatarWorkerUrl.value.trim(),
+      voice_engine: selectVoiceEngine ? selectVoiceEngine.value : undefined,
+      avatar_engine: selectAvatarEngine ? selectAvatarEngine.value : undefined,
+      gemini_voices: collectLiveVoices(),
       scenario: modalScenarioSelect ? modalScenarioSelect.value : state.scenario,
       tts: {
         language: selectTtsLanguage.value,
@@ -1552,15 +1823,13 @@
       },
       providers: {
         gemini: {
-          mode: geminiMode.value,
-          api_vendor: "gemini",
+          ...fromModeOption(geminiMode.value),
           model: geminiModel.value.trim(),
           base_url: geminiBaseUrl.value.trim(),
           api_key: geminiApiKey.value.trim() || undefined,
         },
         claude: {
-          mode: claudeMode.value,
-          api_vendor: "claude",
+          ...fromModeOption(claudeMode.value),
           model: claudeModel.value.trim(),
           base_url: claudeBaseUrl.value.trim(),
           api_key: claudeApiKey.value.trim() || undefined,
@@ -1660,8 +1929,27 @@
         syncControls();
         break;
 
+      case "audio_chunk":
+        handleAudioChunk(data);
+        break;
+
+      case "audio_end":
+        handleAudioEnd(data);
+        break;
+
+      case "caption":
+        if (data.speaker && !state.finishedTurnIds.has(data.turn_id)) {
+          updateTileCaption(data.speaker, data.text);
+        }
+        break;
+
       case "message":
-        if (data.entry) {
+        if (data.entry && data.streamed) {
+          appendMessage(data.entry);
+          if (!data.await_speech && data.entry.speaker !== "user") {
+            updateTileCaption(data.entry.speaker, data.entry.text);
+          }
+        } else if (data.entry) {
           appendMessage(data.entry);
           if (data.entry.speaker !== "user") {
             handleAgentMediaTurn(
@@ -1680,6 +1968,7 @@
       case "speaker_state": {
         const wasBusy = state.isBusy;
         state.isBusy = Boolean(data.is_busy);
+        if (data.turn_id) state.pendingTurnId = data.turn_id;
         if (data.speaker) {
           // Backend stuurt uitsluitend `thinking` of `preparing`; `speaking` start pas bij `<audio>`/`<video>` `playing`!
           setTilePhase(data.speaker, data.phase || "preparing", data.speaker_name || null);
@@ -1822,6 +2111,7 @@
     btnTtsMute.querySelector(".tts-off-icon").classList.toggle("hidden", !state.ttsMuted);
 
     if (ttsAudioPlayer) ttsAudioPlayer.muted = state.ttsMuted;
+    if (state.streamGain) state.streamGain.gain.value = state.ttsMuted ? 0 : 1;
     ["gemini", "claude", "custom"].forEach((id) => {
       const v = avatarStage.getVideoElement(id);
       if (v) v.muted = state.ttsMuted;

@@ -13,6 +13,7 @@ __pycache__/
 # Environment variables, local config & secrets
 .env
 .env.*
+!.env.example
 config.local.json
 
 # macOS & OS metadata

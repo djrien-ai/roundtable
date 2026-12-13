@@ -124,7 +124,7 @@ class LocalConfigStore:
                 agent_id="gemini",
                 mode=gemini_default_mode,
                 api_vendor="gemini",
-                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+                model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
                 cli_binary="gemini",
                 api_key=gemini_key,
                 oauth_token=gemini_oauth,
@@ -201,8 +201,16 @@ class LocalConfigStore:
         scenario = stored.get("scenario") if stored.get("scenario") in ("standard", "gta_vi") else "gta_vi"
         tts_settings = stored.get("tts", {}) if isinstance(stored.get("tts"), dict) else {}
 
+        def _pick(key: str, allowed: tuple[str, ...]) -> str:
+            value = stored.get(key) if isinstance(stored, dict) else None
+            return value if value in allowed else ""
+
         return {
             "providers": defaults,
+            "voice_engine": _pick("voice_engine", ("live", "gemini", "edge")),
+            "avatar_engine": _pick("avatar_engine", ("live", "colab")),
+            "gemini_tts_model": str(stored.get("gemini_tts_model") or "").strip(),
+            "gemini_voices": stored.get("gemini_voices") if isinstance(stored.get("gemini_voices"), dict) else {},
             "avatar_worker_url": (avatar_url or "").strip(),
             "scenario": scenario,
             "tts": {
@@ -223,9 +231,11 @@ class LocalConfigStore:
         tts_settings: dict[str, Any],
         scenario: str = "standard",
         secrets_to_persist: dict[str, str] | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         """Schrijft niet-geheime instellingen naar `config.local.json` en API-keys naar `.env`."""
-        payload = {
+        payload: dict[str, Any] = {
+            **(extra or {}),
             "avatar_worker_url": avatar_worker_url,
             "scenario": scenario,
             "tts": tts_settings,
