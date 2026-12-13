@@ -30,6 +30,10 @@
   // ---------------------------------------------------------------------------
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const POSE_FADE_MS = 200;
+
   class VisemeFace {
     constructor(tile) {
       this.tile = tile;
@@ -38,8 +42,7 @@
       this.canvas = null;
       this.ctx = null;
       this.manifest = null;
-      this.baseImg = null;
-      this.frames = {};
+      this.sets = {}; // "front" + poses: { baseImg, frames: {naam: {img, zone}} }
       this.mouth = null;
       this.prevMouth = null;
       this.mouthChangedAt = 0;
@@ -48,6 +51,16 @@
       this.nextBlinkAt = performance.now() + 1500 + Math.random() * 2500;
       this.browUntil = 0;
       this.lastBrowAt = 0;
+      // Houding en kijkrichting
+      this.pose = "front";
+      this.prevPose = "front";
+      this.poseChangedAt = 0;
+      this.gaze = null;
+      this.gazeUntil = 0;
+      this.attention = { kind: "idle", dir: null, since: 0 };
+      this.plan = { pose: "front", gaze: null, until: 0 };
+      this.nextGlanceAt = performance.now() + rand(2500, 6000);
+      this.layer = null; // offscreen canvas voor zachte pose-overgangen
       this.dirty = true;
     }
 
@@ -56,7 +69,7 @@
       this.url = url;
       this.ready = false;
       const base = url.substring(0, url.lastIndexOf("/") + 1);
-      const manifest = await (await fetch(url)).json();
+      const manifest = await (await fetch(url, { cache: "no-cache" })).json();
       const loadImg = (src) =>
         new Promise((resolve, reject) => {
           const img = new Image();
@@ -64,16 +77,28 @@
           img.onerror = reject;
           img.src = base + src;
         });
-      const [baseImg, ...frameImgs] = await Promise.all([
-        loadImg(manifest.base),
-        ...Object.values(manifest.frames).map((f) => loadImg(f.src)),
-      ]);
+      const loadSet = async (m) => {
+        const names = Object.keys(m.frames);
+        const [baseImg, ...imgs] = await Promise.all([loadImg(m.base), ...names.map((n) => loadImg(m.frames[n].src))]);
+        const frames = {};
+        names.forEach((n, i) => {
+          frames[n] = { img: imgs[i], zone: m.zones[m.frames[n].zone] };
+        });
+        return { baseImg, frames, shift: m.shift || { x: 0, y: 0 } };
+      };
+      const sets = { front: await loadSet(manifest) };
+      const poses = manifest.poses || {};
+      await Promise.all(
+        Object.keys(poses).map(async (name) => {
+          try {
+            sets[name] = await loadSet(poses[name]);
+          } catch (e) {
+            /* een onvolledige pose wordt gewoon niet gebruikt */
+          }
+        })
+      );
       this.manifest = manifest;
-      this.baseImg = baseImg;
-      this.frames = {};
-      Object.keys(manifest.frames).forEach((name, i) => {
-        this.frames[name] = { img: frameImgs[i], zone: manifest.zones[manifest.frames[name].zone] };
-      });
+      this.sets = sets;
       if (!this.canvas) {
         this.canvas = document.createElement("canvas");
         this.canvas.className = "viseme-canvas avatar-alive";
@@ -83,9 +108,91 @@
       }
       this.canvas.width = manifest.width;
       this.canvas.height = manifest.height;
+      this.layer = document.createElement("canvas");
+      this.layer.width = manifest.width;
+      this.layer.height = manifest.height;
       this.ready = true;
       this.dirty = true;
       if (this.tile.portraitEl) this.tile.portraitEl.style.visibility = "hidden";
+    }
+
+    hasPose(name) {
+      return Boolean(this.sets[name]);
+    }
+
+    /**
+     * Waar is de aandacht? kind: "speaking" (zelf aan het woord), "user" (jij praat),
+     * "panel" (de andere panellid praat, dir = "left"/"right"/... in beeldtermen), "idle".
+     */
+    setAttention(kind, dir = null) {
+      dir = dir || null;
+      if (this.attention.kind === kind && this.attention.dir === dir) return;
+      this.attention = { kind, dir, since: performance.now() };
+      this.plan.until = 0; // meteen opnieuw plannen (met een korte, menselijke reactietijd)
+      this.reactAt = performance.now() + rand(180, 520);
+    }
+
+    gazeName(dir, vertical) {
+      const h = dir === "left" || dir === "right" ? dir : null;
+      const name = ["gaze", vertical, h].filter(Boolean).join("_");
+      return name !== "gaze" && this.sets.front.frames[name] ? name : null;
+    }
+
+    // Kiest houding + kijkrichting voor de komende seconden, afhankelijk van de aandacht.
+    planBehaviour(now) {
+      const a = this.attention;
+      const towards = a.dir === "left" ? "pose_left" : a.dir === "right" ? "pose_right" : null;
+      let pose = "front";
+      let gaze = null;
+      let dur = rand(2500, 5000);
+      if (a.kind === "panel") {
+        // Luisteren naar de collega: hoofd (of anders de ogen) die kant op, af en toe even terug naar jou.
+        const lookBack = now - a.since > 2500 && Math.random() < 0.28;
+        if (lookBack) {
+          dur = rand(900, 1800);
+        } else if (towards && this.hasPose(towards)) {
+          pose = towards;
+          dur = rand(2500, 5500);
+        } else {
+          gaze = this.gazeName(a.dir, null);
+          dur = rand(1800, 3800);
+        }
+      } else if (a.kind === "speaking") {
+        // Zelf aan het woord: vooral naar jou, soms even nadenken (omhoog) of naar de collega.
+        const r = Math.random();
+        const other = this.otherDir;
+        if (now - a.since < 900 && r < 0.35) {
+          gaze = this.gazeName(Math.random() < 0.5 ? "left" : "right", "up");
+          dur = rand(450, 800);
+        } else if (other && r < 0.18) {
+          gaze = this.gazeName(other, null);
+          dur = rand(500, 1000);
+        } else {
+          dur = rand(2000, 4500);
+        }
+      } else if (a.kind === "user") {
+        // Jij praat: aandachtig naar de camera, heel af en toe een korte blik weg.
+        if (Math.random() < 0.15) {
+          gaze = this.gazeName(Math.random() < 0.5 ? "left" : "right", "down");
+          dur = rand(400, 700);
+        } else {
+          dur = rand(2500, 5000);
+        }
+      } else {
+        // Niemand praat: rustig rondkijken, soms even het hoofd draaien.
+        const r = Math.random();
+        if (r < 0.3) {
+          gaze = this.gazeName(pick(["left", "right", null]), pick(["down", null, null, "up"]));
+          dur = rand(600, 1500);
+        } else if (r < 0.4) {
+          const side = pick(["pose_left", "pose_right"]);
+          if (this.hasPose(side)) pose = side;
+          dur = rand(1200, 2500);
+        } else {
+          dur = rand(2500, 6000);
+        }
+      }
+      this.plan = { pose, gaze, until: now + dur };
     }
 
     chooseMouth(f, now) {
@@ -125,6 +232,31 @@
           this.dirty = true;
         }
       }
+      // Houding en blik: plannen, met een korte reactietijd na een wissel van spreker.
+      if (now >= this.plan.until && (!this.reactAt || now >= this.reactAt)) {
+        this.reactAt = 0;
+        this.planBehaviour(now);
+      }
+      const wantPose = this.plan.pose;
+      if (wantPose !== this.wantedPose) {
+        this.wantedPose = wantPose;
+        this.poseWantedSince = now;
+      }
+      // Het hoofd draait niet midden in een klank: wacht tot de mond even rust heeft (max ~0,6 s).
+      const mouthCalm = !this.mouth || this.mouth === "02_mbp" || now - this.poseWantedSince > 600;
+      if (wantPose !== this.pose && now - this.poseChangedAt > POSE_FADE_MS && mouthCalm) {
+        this.prevPose = this.pose;
+        this.pose = wantPose;
+        this.poseChangedAt = now;
+        this.dirty = true;
+        // Mensen knipperen vaak bij een hoofddraai; dat verbergt ook de overgang van de ogen.
+        if (!this.blinkStart && Math.random() < 0.85) this.nextBlinkAt = now;
+      }
+      const wantGaze = this.pose === "front" ? this.plan.gaze : null;
+      if (wantGaze !== this.gaze) {
+        this.gaze = wantGaze;
+        this.dirty = true;
+      }
       // Knipperen: half -> dicht -> half -> open, op een natuurlijk willekeurig ritme.
       let eyes = null;
       if (now >= this.nextBlinkAt) {
@@ -147,28 +279,55 @@
         this.dirty = true;
       }
       const blending = now - this.mouthChangedAt < 45;
-      if (this.dirty || blending) this.render(now, blending);
+      const posing = now - this.poseChangedAt < POSE_FADE_MS;
+      if (this.dirty || blending || posing) this.render(now, blending, posing);
     }
 
-    drawFrame(name, alpha = 1) {
-      const fr = name && this.frames[name];
-      if (!fr) return;
-      this.ctx.globalAlpha = alpha;
-      this.ctx.drawImage(fr.img, fr.zone.x, fr.zone.y);
-      this.ctx.globalAlpha = 1;
-    }
-
-    render(now, blending) {
-      const ctx = this.ctx;
-      ctx.drawImage(this.baseImg, 0, 0);
+    // Tekent één set (vooraanzicht of pose) met mond en ogen.
+    drawSet(ctx, setName, now, blending, alpha) {
+      const set = this.sets[setName] || this.sets.front;
+      const draw = (name, a) => {
+        const fr = name && set.frames[name];
+        if (!fr) return;
+        ctx.globalAlpha = a;
+        ctx.drawImage(fr.img, fr.zone.x, fr.zone.y);
+      };
+      ctx.globalAlpha = 1;
+      ctx.drawImage(set.baseImg, 0, 0);
       if (blending && this.prevMouth !== this.mouth) {
         const p = Math.min(1, (now - this.mouthChangedAt) / 45);
-        this.drawFrame(this.prevMouth, 1 - p);
-        this.drawFrame(this.mouth, p);
+        draw(this.prevMouth, 1 - p);
+        draw(this.mouth, p);
       } else {
-        this.drawFrame(this.mouth);
+        draw(this.mouth, 1);
       }
-      this.drawFrame(this.eyes);
+      // Knipperen gaat voor op de kijkrichting; de blik bestaat alleen in het vooraanzicht.
+      draw(this.eyes || (setName === "front" ? this.gaze : null), 1);
+      ctx.globalAlpha = alpha;
+    }
+
+    render(now, blending, posing) {
+      const ctx = this.ctx;
+      if (posing && this.prevPose !== this.pose) {
+        // Beide beelden schuiven naar elkaar toe terwijl ze in elkaar overvloeien: het gezicht
+        // lijkt zo echt te bewegen in plaats van dubbel te staan.
+        const t = smooth(Math.min(1, (now - this.poseChangedAt) / POSE_FADE_MS));
+        const a = (this.sets[this.prevPose] || this.sets.front).shift;
+        const b = (this.sets[this.pose] || this.sets.front).shift;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lctx = this.layer.getContext("2d");
+        ctx.globalAlpha = 1;
+        ctx.drawImage((this.sets[this.pose] || this.sets.front).baseImg, 0, 0); // vult de randen op
+        this.drawSet(lctx, this.prevPose, now, blending, 1);
+        ctx.drawImage(this.layer, Math.round(dx * t), Math.round(dy * t));
+        this.drawSet(lctx, this.pose, now, blending, 1);
+        ctx.globalAlpha = t;
+        ctx.drawImage(this.layer, Math.round(-dx * (1 - t)), Math.round(-dy * (1 - t)));
+        ctx.globalAlpha = 1;
+      } else {
+        this.drawSet(ctx, this.pose, now, blending, 1);
+      }
       this.dirty = false;
     }
   }
@@ -446,8 +605,54 @@
     }
 
     _loop(now) {
+      this._updateAttention(now);
       Object.values(this.tiles).forEach((tile) => tile.draw(now));
       this._rafId = requestAnimationFrame(this._loop);
+    }
+
+    // Jij bent aan het praten (aangeroepen vanuit de spraakherkenning).
+    noteUserSpeech() {
+      this.userSpeakingUntil = performance.now() + 1600;
+    }
+
+    _centers(now) {
+      if (this._centerCache && now - this._centerAt < 600) return this._centerCache;
+      const centers = {};
+      Object.entries(this.tiles).forEach(([id, tile]) => {
+        const card = document.getElementById(`card-${id}`);
+        if (!card || card.offsetParent === null) return;
+        const r = card.getBoundingClientRect();
+        centers[id] = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      this._centerCache = centers;
+      this._centerAt = now;
+      return centers;
+    }
+
+    // Kijkrichting in beeldtermen ("left"/"right") van tegel `from` naar tegel `to`.
+    _dirBetween(centers, from, to) {
+      const a = centers[from];
+      const b = centers[to];
+      if (!a || !b) return null;
+      const dx = b.x - a.x;
+      if (Math.abs(dx) < 40) return null;
+      return dx < 0 ? "left" : "right";
+    }
+
+    _updateAttention(now) {
+      const faces = Object.entries(this.tiles).filter(([, t]) => t.face.ready);
+      if (!faces.length) return;
+      const centers = this._centers(now);
+      const speaker = Object.keys(this.tiles).find((id) => this.tiles[id].isPlaying) || null;
+      const userTalking = now < (this.userSpeakingUntil || 0);
+      faces.forEach(([id, tile]) => {
+        const other = faces.find(([oid]) => oid !== id);
+        tile.face.otherDir = other ? this._dirBetween(centers, id, other[0]) : null;
+        if (speaker === id) tile.face.setAttention("speaking");
+        else if (speaker && this.tiles[speaker].face.ready) tile.face.setAttention("panel", this._dirBetween(centers, id, speaker));
+        else if (userTalking) tile.face.setAttention("user");
+        else tile.face.setAttention("idle");
+      });
     }
 
     updatePortrait(speakerId, url) {

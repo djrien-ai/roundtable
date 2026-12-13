@@ -1122,6 +1122,7 @@
         triggerBargeIn();
       }
 
+      avatarStage.noteUserSpeech();
       sttBanner.classList.remove("is-error");
       state.sttAccumulatedText = cleaned;
       sttBannerText.textContent = `"${cleaned}"`;

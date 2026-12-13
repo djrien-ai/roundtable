@@ -30,3 +30,4 @@ director_cache/
 
 # Viseme-bronbeelden (groot); de atlas in visemes/*/atlas/ wordt wel gecommit
 frontend/assets/avatars/visemes/*/*.png
+frontend/assets/avatars/visemes/*/*/*.png
