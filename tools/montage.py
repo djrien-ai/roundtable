@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Automatische montage van een Roundtable-opname (OBS, 1080x1920).
 
-1. Lange stiltes inkorten tot een korte pauze (de ~1 s denktijd blijft deels staan: dat
-   laat zien dat het live is). Standaard is dat alles: de app toont zelf al ondertitels.
+1. Standaard: alleen stilte vooraan en achteraan weg; tussenin NIETS knippen (een doorlopend
+   gesprek oogt echt). Met --cut-silences worden ook lange stiltes tussenin ingekort.
 2. Optioneel (--subtitles): Whisper (faster-whisper, lokaal) schrijft ondertitels.
 3. Export voor TikTok / iPhone: H.264 + AAC, 1080x1920, 30 fps, faststart.
 
@@ -83,6 +83,18 @@ def keep_segments(path: Path) -> list[tuple[float, float]]:
     if cursor < total:
         segments.append((cursor, total))
     return [(a, b) for a, b in segments if b - a > 0.05]
+
+
+def trim_segment(path: Path) -> list[tuple[float, float]]:
+    """Standaard: één doorlopend stuk van net voor het eerste tot net na het laatste geluid.
+    Tussenin wordt niets geknipt (anders zie je de sprongen en lijkt het gecomponeerd)."""
+    total = duration(path)
+    log = run(["-i", str(path), "-af", f"silencedetect=noise={SILENCE_DB}dB:d={MIN_SILENCE}", "-f", "null", "-"])
+    starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+    begin = ends[0] - 0.4 if starts and starts[0] <= 0.05 and ends else 0.0
+    finish = starts[-1] + 0.6 if starts and (len(ends) < len(starts) or ends[-1] >= total - 0.05) else total
+    return [(max(0.0, begin), min(total, finish))]
 
 
 def cut(src: Path, dst: Path, segments: list[tuple[float, float]]) -> None:
@@ -190,6 +202,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("video", type=Path)
     ap.add_argument("--out", type=Path, default=Path.home() / "Movies" / "Roundtable montage")
+    ap.add_argument("--cut-silences", action="store_true",
+                    help="Ook stiltes TUSSENIN inkorten (standaard niet: alleen begin en einde).")
     ap.add_argument("--subtitles", action="store_true",
                     help="Ook Whisper-ondertitels inbranden (standaard uit: de app toont al ondertitels in beeld).")
     args = ap.parse_args()
@@ -201,9 +215,10 @@ def main() -> None:
     srt = args.out / f"{stem}.srt"
     ass = args.out / f"{stem}.ass"
 
-    segs = keep_segments(src)
+    segs = keep_segments(src) if args.cut_silences else trim_segment(src)
     before, after = duration(src), sum(b - a for a, b in segs)
-    print(f"1/3 Stiltes inkorten: {before:.1f}s -> {after:.1f}s ({len(segs)} stukken)", flush=True)
+    what = f"stiltes inkorten ({len(segs)} stukken)" if args.cut_silences else "alleen begin en einde"
+    print(f"1/3 Knippen, {what}: {before:.1f}s -> {after:.1f}s", flush=True)
     cut(src, clean, segs)
     if not args.subtitles:
         print(f"KLAAR\n  {clean}", flush=True)
