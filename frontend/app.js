@@ -1063,8 +1063,19 @@
     state.sttDropWords = 0;
     if (!spoken) return;
 
-    // Volgende uiting begint na de resultaten die we nu verstuurd hebben.
-    state.sttResultOffset = state.sttResultCount || state.sttResultOffset;
+    // Volgende uiting begint na wat we nu verstuurd hebben. Is het laatste stuk nog niet
+    // afgerond, dan blijven we erin lezen en slaan we alleen de al verstuurde woorden over
+    // (anders ging alles wat je meteen daarna zei verloren).
+    const res = state.sttLastResults;
+    const count = res ? res.length : state.sttResultCount || 0;
+    const last = res && count ? res[count - 1] : null;
+    if (last && !last.isFinal && last[0]) {
+      state.sttResultOffset = count - 1;
+      state.sttSkipWords = last[0].transcript.trim().split(/\s+/).filter(Boolean).length;
+    } else {
+      state.sttResultOffset = count || state.sttResultOffset;
+      state.sttSkipWords = 0;
+    }
     if (state.autoFlow && !state.voiceBargeIn) {
       state.sttPausedForAgents = true;
       stopRecognitionInstance();
@@ -1111,6 +1122,8 @@
     state.sttAccumulatedText = "";
     state.sttLastText = "";
     state.sttResultOffset = 0;
+    state.sttSkipWords = 0;
+    state.sttLastResults = null;
 
     recognition.onstart = () => {
       state.isRecognizing = true;
@@ -1125,10 +1138,16 @@
     recognition.onresult = (event) => {
       let combined = "";
       state.sttResultCount = event.results.length;
+      state.sttLastResults = event.results;
       for (let i = state.sttResultOffset; i < event.results.length; i++) {
         const alt = event.results[i][0];
         if (alt && alt.transcript) {
-          combined += `${alt.transcript} `;
+          let t = alt.transcript;
+          // Chrome blijft woorden toevoegen aan een onafgewerkt stuk: sla enkel over wat al verstuurd is.
+          if (i === state.sttResultOffset && state.sttSkipWords) {
+            t = t.trim().split(/\s+/).slice(state.sttSkipWords).join(" ");
+          }
+          combined += `${t} `;
         }
       }
       let cleaned = combined.replace(/\s+/g, " ").trim();
@@ -1152,7 +1171,8 @@
         const norm = (w) => w.toLowerCase().replace(/[^a-z0-9']/g, "");
         const lastIdx = event.results.length - 1;
         const lastText = ((event.results[lastIdx][0] || {}).transcript || "").replace(/\s+/g, " ").trim();
-        const lastWords = lastText.split(" ").filter(Boolean);
+        const skipHere = lastIdx === state.sttResultOffset ? state.sttSkipWords || 0 : 0;
+        const lastWords = lastText.split(" ").filter(Boolean).slice(skipHere);
         const spoken = subtitleHeardText().split(/\s+/).map(norm).filter(Boolean).slice(-40).join(" ");
         let drop = 0;
         for (let k = Math.min(lastWords.length - 1, 12); k >= 3; k--) {
@@ -1164,6 +1184,7 @@
         }
         if (drop) {
           // Echo vooraan in de laatste uiting: alleen die uiting telt nog, zonder de echo.
+          if (lastIdx !== state.sttResultOffset) state.sttSkipWords = 0;
           state.sttResultOffset = lastIdx;
           state.sttDropWords = drop;
           cleaned = lastWords.slice(drop).join(" ");
