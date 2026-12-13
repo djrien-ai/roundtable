@@ -25,6 +25,7 @@
   --accent-user: #818cf8;
   --accent-gemini: #38bdf8;
   --accent-claude: #fb923c;
+  --accent-custom: #10b981;
   --accent-success: #34d399;
   --accent-warning: #fbbf24;
   --accent-danger: #e5484d;
@@ -58,6 +59,7 @@
   --accent-user: #5b5fc7;
   --accent-gemini: #0284c7;
   --accent-claude: #ea580c;
+  --accent-custom: #059669;
   --accent-success: #10b981;
   --accent-warning: #d97706;
   --accent-danger: #d13438;
@@ -351,7 +353,7 @@ body {
     box-shadow 0.28s ease;
 }
 
-/* 2 tegels op rij 1, 1 gecentreerde tegel op rij 2 */
+/* 2 tegels op rij 1, 1 gecentreerde tegel op rij 2 (3 deelnemers) */
 .video-tile:nth-child(1) {
   grid-column: 1 / span 2;
 }
@@ -362,6 +364,14 @@ body {
   grid-column: 2 / span 2;
 }
 
+/* 2x2 grid wanneer de 3e AI-deelnemer (4 tegels totaal) actief is */
+.video-grid.has-four .video-tile:nth-child(3) {
+  grid-column: 1 / span 2;
+}
+.video-grid.has-four .video-tile:nth-child(4) {
+  grid-column: 3 / span 2;
+}
+
 .video-tile[data-speaker="user"] {
   --tile-accent: var(--accent-user);
 }
@@ -370,6 +380,9 @@ body {
 }
 .video-tile[data-speaker="claude"] {
   --tile-accent: var(--accent-claude);
+}
+.video-tile[data-speaker="custom"] {
+  --tile-accent: var(--accent-custom);
 }
 
 /* Actieve spreker: Teams-stijl gekleurde rand + subtiele schaling */
@@ -775,6 +788,11 @@ body {
   background: color-mix(in srgb, var(--accent-claude) 16%, var(--bg-elevated));
 }
 
+.btn-turn-custom:hover:not(:disabled) {
+  border-color: var(--accent-custom);
+  background: color-mix(in srgb, var(--accent-custom) 16%, var(--bg-elevated));
+}
+
 .btn-turn-round {
   background: linear-gradient(135deg, var(--accent-teams-hover), var(--accent-teams));
   border-color: transparent;
@@ -793,6 +811,7 @@ body {
 }
 .dot-gemini { background: var(--accent-gemini); }
 .dot-claude { background: var(--accent-claude); }
+.dot-custom { background: var(--accent-custom); }
 
 .btn-hangup {
   background: var(--accent-danger);
@@ -970,6 +989,9 @@ body {
 .message-row[data-speaker="claude"] {
   --msg-accent: var(--accent-claude);
 }
+.message-row[data-speaker="custom"] {
+  --msg-accent: var(--accent-custom);
+}
 
 @keyframes fade-slide {
   from { opacity: 0; transform: translateY(6px); }
@@ -993,6 +1015,7 @@ body {
 .msg-avatar.user { background: linear-gradient(135deg, #6366f1, #818cf8); }
 .msg-avatar.gemini { background: linear-gradient(135deg, #0284c7, #38bdf8); }
 .msg-avatar.claude { background: linear-gradient(135deg, #ea580c, #fb923c); }
+.msg-avatar.custom { background: linear-gradient(135deg, #059669, #10b981); }
 
 .msg-body {
   flex: 1;
@@ -1053,6 +1076,7 @@ body {
 
 .active-banner.gemini { color: var(--accent-gemini); }
 .active-banner.claude { color: var(--accent-claude); }
+.active-banner.custom { color: var(--accent-custom); }
 
 .sidebar-composer {
   display: flex;
@@ -1133,6 +1157,71 @@ body {
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   box-shadow: var(--shadow-toolbar);
+}
+
+.modal-card-wide {
+  max-width: 720px;
+}
+
+.detection-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.detection-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.detect-chip {
+  font-size: 0.71rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.detect-chip.ok {
+  background: color-mix(in srgb, var(--accent-success) 16%, transparent);
+  color: var(--accent-success);
+  border-color: color-mix(in srgb, var(--accent-success) 38%, transparent);
+}
+
+.settings-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.settings-section input[type="text"],
+.settings-section input[type="url"],
+.settings-section input[type="password"],
+.settings-section select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.81rem;
+  outline: none;
 }
 
 .modal-header {
@@ -1335,13 +1424,16 @@ body {
     gap: 12px;
   }
 
+  .video-grid.has-four .video-tile:nth-child(3),
+  .video-grid.has-four .video-tile:nth-child(4),
   .video-tile:nth-child(1),
   .video-tile:nth-child(2),
   .video-tile:nth-child(3) {
     grid-column: auto;
   }
 
-  .settings-grid {
+  .settings-grid,
+  .settings-grid-3 {
     grid-template-columns: 1fr;
   }
 

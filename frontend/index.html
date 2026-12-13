@@ -3,9 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Roundtable — AI Discussiepanel</title>
+  <title>Roundtable v3 — AI Discussiepanel</title>
   <script>
-    // Voorkom theme-flits bij het laden door direct de voorkeur uit localStorage toe te passen
     (function () {
       try {
         var saved = localStorage.getItem("roundtable_theme");
@@ -49,7 +48,6 @@
 
         <span class="connection-label" id="connectionLabel">Verbinden...</span>
 
-        <!-- Light / Dark Mode schakelaar -->
         <button
           type="button"
           class="theme-toggle"
@@ -72,9 +70,8 @@
       </div>
     </header>
 
-    <!-- Hoofdwerkruimte: Video Stage links/centraal + Inklapbare Chat-zijbalk rechts -->
+    <!-- Hoofdwerkruimte: Video Stage + Inklapbare Vergaderchat -->
     <div class="meeting-workspace" id="meetingWorkspace">
-      <!-- Centraal Video-Stage Grid -->
       <section class="video-stage-area" aria-label="Video-vergadering">
         <div class="video-grid" id="videoGrid">
           <!-- 16:9 Video-tegel: Jij -->
@@ -129,8 +126,8 @@
             <div class="tile-bottom-bar">
               <div class="tile-nameplate">
                 <span class="mic-dot" aria-hidden="true"></span>
-                <span class="participant-name">Gemini</span>
-                <span class="participant-role">· Analytisch &amp; Architectuur</span>
+                <span class="participant-name" id="name-gemini">Gemini</span>
+                <span class="participant-role" id="role-gemini">· Analytisch &amp; Architectuur</span>
               </div>
               <span class="stream-badge hidden" id="stream-badge-gemini">Colab GPU</span>
             </div>
@@ -157,15 +154,43 @@
             <div class="tile-bottom-bar">
               <div class="tile-nameplate">
                 <span class="mic-dot" aria-hidden="true"></span>
-                <span class="participant-name">Claude</span>
-                <span class="participant-role">· Kritisch &amp; Nuance</span>
+                <span class="participant-name" id="name-claude">Claude</span>
+                <span class="participant-role" id="role-claude">· Kritisch &amp; Nuance</span>
               </div>
               <span class="stream-badge hidden" id="stream-badge-claude">Colab GPU</span>
             </div>
           </article>
+
+          <!-- Optionele 4e 16:9 Video-tegel: 3e AI-deelnemer (ChatGPT / Ollama / Custom) -->
+          <article class="video-tile hidden" data-speaker="custom" id="card-custom">
+            <div class="tile-media">
+              <canvas class="avatar-canvas" id="canvas-custom" aria-label="Geanimeerde avatar van 3e deelnemer"></canvas>
+              <video class="colab-video hidden" id="video-custom" autoplay playsinline muted></video>
+              <img class="colab-frame hidden" id="frame-custom" alt="Colab stream van 3e deelnemer" />
+            </div>
+
+            <div class="tile-top-bar">
+              <span class="provider-tag tag-mock" id="mode-custom">Simulatie</span>
+              <span class="speaking-pill">
+                <span class="equalizer" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="status-text">Luistert</span>
+              </span>
+            </div>
+
+            <div class="tile-caption hidden" id="caption-custom"></div>
+
+            <div class="tile-bottom-bar">
+              <div class="tile-nameplate">
+                <span class="mic-dot" aria-hidden="true"></span>
+                <span class="participant-name" id="name-custom">ChatGPT / Custom</span>
+                <span class="participant-role" id="role-custom">· Pragmatisch &amp; Synthese</span>
+              </div>
+              <span class="stream-badge hidden" id="stream-badge-custom">Colab GPU</span>
+            </div>
+          </article>
         </div>
 
-        <!-- Live STT dicteer-banner (verschijnt bij actieve microfoon) -->
+        <!-- Live STT dicteer-banner -->
         <div class="stt-banner hidden" id="sttBanner">
           <span class="stt-pulse"></span>
           <span id="sttBannerText">Luisteren via microfoon...</span>
@@ -173,7 +198,6 @@
 
         <!-- Zwevende Microsoft Teams Control Toolbar -->
         <nav class="floating-toolbar" aria-label="Vergaderbediening">
-          <!-- Microfoon (Speech-to-Text) -->
           <button type="button" class="tool-btn" id="btnMic" title="Microfoon (Spraak-naar-tekst)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
@@ -183,7 +207,6 @@
             <span class="tool-label">Mic</span>
           </button>
 
-          <!-- Camera / Avatar aan-uit -->
           <button type="button" class="tool-btn is-on" id="btnCamera" title="Camera / Avatar aan-uit">
             <svg class="cam-on-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
@@ -197,8 +220,7 @@
             <span class="tool-label">Avatar</span>
           </button>
 
-          <!-- TTS Geluid aan-uit -->
-          <button type="button" class="tool-btn is-on" id="btnTtsMute" title="Spraakuitvoer (TTS) aan/uit">
+          <button type="button" class="tool-btn is-on" id="btnTtsMute" title="Neurale stemmen (edge-tts) aan/uit">
             <svg class="tts-on-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
               <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
@@ -214,7 +236,6 @@
 
           <span class="toolbar-divider" aria-hidden="true"></span>
 
-          <!-- Beurt geven: Gemini / Claude / Ronde -->
           <div class="toolbar-turns" role="group" aria-label="Beurt geven">
             <button type="button" class="btn-turn btn-turn-gemini" id="btnTurnGemini" data-target="gemini" title="Geef beurt aan Gemini">
               <span class="dot dot-gemini"></span>
@@ -224,7 +245,11 @@
               <span class="dot dot-claude"></span>
               <span>Claude</span>
             </button>
-            <button type="button" class="btn-turn btn-turn-round" id="btnTurnRound" data-target="round" title="Ronde: Gemini en daarna Claude met audio-lock">
+            <button type="button" class="btn-turn btn-turn-custom hidden" id="btnTurnCustom" data-target="custom" title="Geef beurt aan 3e deelnemer">
+              <span class="dot dot-custom"></span>
+              <span id="btnTurnCustomLabel">Custom</span>
+            </button>
+            <button type="button" class="btn-turn btn-turn-round" id="btnTurnRound" data-target="round" title="Ronde: alle actieve panelleden na elkaar met audio-lock">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m17 2 4 4-4 4" />
                 <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
@@ -237,7 +262,6 @@
 
           <span class="toolbar-divider" aria-hidden="true"></span>
 
-          <!-- Chat / Transcript zijbalk open/dicht -->
           <button type="button" class="tool-btn is-on" id="btnToggleChat" title="Chat &amp; Transcript zijbalk openen/sluiten">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -246,8 +270,7 @@
             <span class="unread-badge hidden" id="chatUnreadBadge">0</span>
           </button>
 
-          <!-- Instellingen (OAuth / API / Colab GPU) -->
-          <button type="button" class="tool-btn" id="btnSettings" title="Instellingen (OAuth, API &amp; Colab GPU)">
+          <button type="button" class="tool-btn" id="btnSettings" title="Instellingen (CLI / API / Ollama, Neurale Stemmen &amp; Colab GPU)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
@@ -255,7 +278,6 @@
             <span class="tool-label">Opties</span>
           </button>
 
-          <!-- Ophangen / Reset -->
           <button type="button" class="tool-btn btn-hangup" id="resetBtn" title="Ophangen &amp; gesprek resetten">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91" />
@@ -283,11 +305,11 @@
 
         <div class="transcript-feed" id="transcriptFeed" aria-live="polite">
           <div class="empty-state" id="emptyState">
-            <div class="empty-badge">Roundtable v2 klaar</div>
+            <div class="empty-badge">Roundtable v3 klaar</div>
             <h3>Start het panelgesprek</h3>
             <p>
-              Typ of dicteer een stelling en geef via de onderste Teams-balk de beurt aan
-              <strong>Gemini</strong>, <strong>Claude</strong> of een volledige <strong>Ronde</strong>.
+              Typ of dicteer een stelling. Geef daarna de beurt aan <strong>Gemini</strong>,
+              <strong>Claude</strong> (of je 3e model) met neurale stemmen en strikte Caveman-regels.
             </p>
             <div class="starter-prompts">
               <button type="button" class="starter-chip" data-prompt="Moeten we voor onze MVP eerst een monolith bouwen of direct microservices opzetten?">
@@ -326,13 +348,15 @@
     </div>
   </div>
 
-  <!-- Instellingen Modal (OAuth / API / Colab GPU / TTS) -->
+  <!-- Instellingen Modal v3 (Dual-Track Providers, Neurale edge-tts & Colab GPU) -->
   <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
-    <div class="modal-card">
+    <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
-          <h2 id="settingsModalTitle">Roundtable Instellingen</h2>
-          <p class="modal-subtitle">Koppel Google Colab GPU-avatars, live LLM API/OAuth-sleutels en spraakinstellingen.</p>
+          <h2 id="settingsModalTitle">Roundtable v3 Instellingen</h2>
+          <p class="modal-subtitle">
+            Kies per deelnemer tussen <strong>Simulatie</strong>, <strong>Lokale CLI</strong> (consument), <strong>Directe API</strong> (zakelijk) of <strong>Ollama / Custom</strong>. Opslag lokaal in <code>.env</code> &amp; <code>config.local.json</code>.
+          </p>
         </div>
         <button type="button" class="icon-close-btn" id="btnCloseSettings" aria-label="Sluiten">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -343,7 +367,149 @@
       </div>
 
       <form class="modal-body" id="settingsForm">
-        <!-- Sectie 1: Google Colab GPU Avatar Bridge -->
+        <!-- Automatische Detectie Balk -->
+        <div class="detection-bar" id="detectionBar">
+          <span class="detection-title">Auto-detectie:</span>
+          <span class="detect-chip" id="detectGeminiCli">gemini CLI: ...</span>
+          <span class="detect-chip" id="detectClaudeCli">claude CLI: ...</span>
+          <span class="detect-chip" id="detectOllama">Ollama: ...</span>
+          <span class="detect-chip" id="detectEnvKeys">.env keys: ...</span>
+        </div>
+
+        <!-- Deelnemer 1: Gemini -->
+        <fieldset class="settings-section provider-card" data-provider="gemini">
+          <legend>Deelnemer 1 — Gemini <span class="status-chip" id="chipGeminiStatus">Simulatie</span></legend>
+          <div class="settings-grid-3">
+            <div class="field-group">
+              <label class="field-label" for="geminiMode">Modus</label>
+              <select id="geminiMode" data-agent="gemini" class="provider-mode-select">
+                <option value="mock">Simulatie (Mock)</option>
+                <option value="cli">Lokale CLI (`gemini`)</option>
+                <option value="api">Directe API (Gemini)</option>
+                <option value="openai_compatible">OpenAI-compatible (Ollama/Custom)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="geminiModel">Modelnaam</label>
+              <input type="text" id="geminiModel" placeholder="gemini-2.5-flash" />
+            </div>
+            <div class="field-group field-key-gemini">
+              <label class="field-label" for="geminiApiKey">API-key / OAuth</label>
+              <input type="password" id="geminiApiKey" placeholder="AIza... (leeg = behoud huidige)" />
+            </div>
+          </div>
+          <div class="field-group field-baseurl-gemini hidden" style="margin-top: 8px;">
+            <label class="field-label" for="geminiBaseUrl">Custom Base URL</label>
+            <input type="url" id="geminiBaseUrl" placeholder="http://localhost:11434/v1" />
+          </div>
+        </fieldset>
+
+        <!-- Deelnemer 2: Claude -->
+        <fieldset class="settings-section provider-card" data-provider="claude">
+          <legend>Deelnemer 2 — Claude <span class="status-chip" id="chipClaudeStatus">Simulatie</span></legend>
+          <div class="settings-grid-3">
+            <div class="field-group">
+              <label class="field-label" for="claudeMode">Modus</label>
+              <select id="claudeMode" data-agent="claude" class="provider-mode-select">
+                <option value="mock">Simulatie (Mock)</option>
+                <option value="cli">Lokale CLI (`claude`)</option>
+                <option value="api">Directe API (Anthropic)</option>
+                <option value="openai_compatible">OpenAI-compatible (Ollama/Custom)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="claudeModel">Modelnaam</label>
+              <input type="text" id="claudeModel" placeholder="claude-sonnet-4-20250514" />
+            </div>
+            <div class="field-group field-key-claude">
+              <label class="field-label" for="claudeApiKey">API-key / OAuth</label>
+              <input type="password" id="claudeApiKey" placeholder="sk-ant-... (leeg = behoud huidige)" />
+            </div>
+          </div>
+          <div class="field-group field-baseurl-claude hidden" style="margin-top: 8px;">
+            <label class="field-label" for="claudeBaseUrl">Custom Base URL</label>
+            <input type="url" id="claudeBaseUrl" placeholder="http://localhost:11434/v1" />
+          </div>
+        </fieldset>
+
+        <!-- Optionele 3e Deelnemer: ChatGPT / Ollama / DeepSeek / Grok -->
+        <fieldset class="settings-section provider-card" data-provider="custom">
+          <legend>
+            <label class="inline-toggle">
+              <input type="checkbox" id="customEnabled" />
+              <span>Deelnemer 3 (Optioneel) — ChatGPT / Ollama / Custom</span>
+            </label>
+            <span class="status-chip" id="chipCustomStatus">Uit</span>
+          </legend>
+          <div class="settings-grid-3">
+            <div class="field-group">
+              <label class="field-label" for="customName">Weergavenaam</label>
+              <input type="text" id="customName" placeholder="ChatGPT / Ollama" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="customMode">Modus</label>
+              <select id="customMode" data-agent="custom" class="provider-mode-select">
+                <option value="mock">Simulatie (Mock)</option>
+                <option value="api">Directe API (OpenAI)</option>
+                <option value="openai_compatible">OpenAI-compatible (Ollama / Grok / DeepSeek / Azure)</option>
+                <option value="cli">Lokale CLI</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="customModel">Modelnaam</label>
+              <input type="text" id="customModel" placeholder="gpt-4o-mini / llama3.2 / deepseek-chat" />
+            </div>
+          </div>
+          <div class="settings-grid" style="margin-top: 8px;">
+            <div class="field-group field-baseurl-custom">
+              <label class="field-label" for="customBaseUrl">Base URL (voor Ollama / DeepSeek / Grok / Azure)</label>
+              <input type="url" id="customBaseUrl" placeholder="http://localhost:11434/v1" />
+            </div>
+            <div class="field-group field-key-custom">
+              <label class="field-label" for="customApiKey">API-key (optioneel voor lokale Ollama)</label>
+              <input type="password" id="customApiKey" placeholder="sk-... (leeg = behoud huidige)" />
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Neurale Stemmen (edge-tts) -->
+        <fieldset class="settings-section">
+          <legend>Neurale Stemmen (Microsoft edge-tts · Web Audio API Lip-Sync)</legend>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label" for="selectTtsLanguage">Taal voor stemmen &amp; panel</label>
+              <select id="selectTtsLanguage">
+                <option value="nl">Nederlands / Vlaams (NL/BE)</option>
+                <option value="en">Engels (EN)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inputSpeechRate">
+                Spreeksnelheid: <strong id="speechRateValue">1.05x (+5%)</strong>
+              </label>
+              <input type="range" id="inputSpeechRate" min="0.80" max="1.35" step="0.05" value="1.05" />
+            </div>
+          </div>
+          <div class="settings-grid-3" style="margin-top: 10px;">
+            <div class="field-group">
+              <label class="field-label" for="selectGeminiVoice">Stem Gemini</label>
+              <select id="selectGeminiVoice"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="selectClaudeVoice">Stem Claude</label>
+              <select id="selectClaudeVoice"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="selectCustomVoice">Stem 3e deelnemer</label>
+              <select id="selectCustomVoice"></select>
+            </div>
+          </div>
+          <p class="field-hint">
+            Neurale stemmen spelen standaard af via <code>/api/tts</code> (<code>edge-tts</code>) met live Web Audio lip-sync. Offline valt Roundtable automatisch terug op de browser-stem.
+          </p>
+        </fieldset>
+
+        <!-- Google Colab GPU Avatar Bridge -->
         <fieldset class="settings-section">
           <legend>Google Colab GPU Avatar Bridge</legend>
           <label class="field-label" for="inputAvatarWorkerUrl">
@@ -358,57 +524,13 @@
             <button type="button" class="btn-secondary" id="btnTestColab">Test</button>
           </div>
           <p class="field-hint" id="colabTestResult">
-            Laat leeg voor de ingebouwde lokale geanimeerde Canvas-avatars. Vul je Colab-URL in om automatisch te schakelen.
+            Laat leeg voor de ingebouwde lokale geanimeerde Canvas-avatars.
           </p>
-        </fieldset>
-
-        <!-- Sectie 2: LLM Providers (API / OAuth) -->
-        <fieldset class="settings-section">
-          <legend>LLM Providers (API-keys &amp; OAuth — alleen in werkgeheugen)</legend>
-          <div class="settings-grid">
-            <div class="field-group">
-              <label class="field-label" for="inputGeminiKey">
-                Gemini API Key / OAuth <span class="status-chip" id="chipGeminiStatus">Simulatie</span>
-              </label>
-              <input type="password" id="inputGeminiKey" placeholder="AIza... (leeg laten = ongewijzigd)" />
-            </div>
-
-            <div class="field-group">
-              <label class="field-label" for="inputClaudeKey">
-                Anthropic API Key / OAuth <span class="status-chip" id="chipClaudeStatus">Simulatie</span>
-              </label>
-              <input type="password" id="inputClaudeKey" placeholder="sk-ant-... (leeg laten = ongewijzigd)" />
-            </div>
-          </div>
-          <p class="field-hint">
-            Sleutels worden nooit opgeslagen in Git. Je kunt ze ook via environment-variabelen (<code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>) instellen.
-          </p>
-        </fieldset>
-
-        <!-- Sectie 3: Spraak (TTS) -->
-        <fieldset class="settings-section">
-          <legend>Spraakuitvoer (Web Speech API TTS)</legend>
-          <div class="settings-grid">
-            <div class="field-group">
-              <label class="field-label" for="selectGeminiVoice">Stem voor Gemini</label>
-              <select id="selectGeminiVoice"></select>
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="selectClaudeVoice">Stem voor Claude</label>
-              <select id="selectClaudeVoice"></select>
-            </div>
-          </div>
-          <div class="field-group" style="margin-top: 10px;">
-            <label class="field-label" for="inputSpeechRate">
-              Spreeksnelheid: <strong id="speechRateValue">1.05x</strong>
-            </label>
-            <input type="range" id="inputSpeechRate" min="0.8" max="1.35" step="0.05" value="1.05" />
-          </div>
         </fieldset>
 
         <div class="modal-footer">
           <button type="button" class="btn-secondary" id="btnCancelSettings">Annuleren</button>
-          <button type="submit" class="btn-primary">Opslaan</button>
+          <button type="submit" class="btn-primary">Opslaan (lokaal)</button>
         </div>
       </form>
     </div>

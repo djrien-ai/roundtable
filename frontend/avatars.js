@@ -1,9 +1,10 @@
 /**
- * Roundtable v2 — Geanimeerde Canvas Avatars + Colab GPU Stream Controller.
+ * Roundtable v3 — Geanimeerde Canvas Avatars met Real-Time Web Audio API Lip-Sync
+ * + Google Colab GPU Stream Controller.
  *
- * Rendert expressieve 16:9 studio-avatars (Jij, Gemini, Claude) met knipperende ogen,
- * ademhalingsbeweging, live lip-sync mondbeweging en geluidsgolf-visualizer tijdens spraak.
- * Schakelt automatisch over naar `<video>` of Colab-frames zodra `AVATAR_WORKER_URL` media aanlevert.
+ * Ondersteunt Jij, Gemini, Claude en de optionele 3e deelnemer (ChatGPT / Custom).
+ * Wanneer `setAudioLevel(speakerId, level)` live RMS-amplitude vanuit een `AnalyserNode`
+ * aanlevert, bewegen mond, gloed en geluidsgolf exact mee op het neurale audiosignaal.
  */
 
 (() => {
@@ -21,6 +22,7 @@
       hair: "#27232f",
       glasses: false,
       visor: false,
+      headset: false,
     },
     gemini: {
       bgTop: "#0e293d",
@@ -33,6 +35,7 @@
       hair: "#1e3a5f",
       glasses: false,
       visor: true,
+      headset: false,
     },
     claude: {
       bgTop: "#362018",
@@ -45,6 +48,20 @@
       hair: "#3c241b",
       glasses: true,
       visor: false,
+      headset: false,
+    },
+    custom: {
+      bgTop: "#112f29",
+      bgBottom: "#0b1c19",
+      glow: "#10b981",
+      accent: "#059669",
+      jacket: "#065f46",
+      skin: "#e9d4c2",
+      skinShade: "#ceb29b",
+      hair: "#1f2e2b",
+      glasses: false,
+      visor: false,
+      headset: true,
     },
   };
 
@@ -56,17 +73,17 @@
       this.videoEl = videoEl;
       this.frameEl = frameEl;
       this.streamBadgeEl = streamBadgeEl;
-      this.profile = PROFILES[speakerId] || PROFILES.user;
+      this.profile = PROFILES[speakerId] || PROFILES.custom;
 
       this.speaking = false;
       this.thinking = false;
+      this.externalAudioLevel = null; // 0..1 vanuit Web Audio API AnalyserNode, of null voor synthetisch
       this.mouthLevel = 0;
       this.targetMouth = 0;
       this.blinkProgress = 0;
       this.nextBlinkAt = performance.now() + 1800 + Math.random() * 2800;
       this.phaseOffset = Math.random() * Math.PI * 2;
 
-      // Colab externe stream / frames state
       this.frameTimer = null;
       this.colabActive = false;
     }
@@ -74,9 +91,20 @@
     setActivity({ speaking = false, thinking = false } = {}) {
       this.speaking = Boolean(speaking);
       this.thinking = Boolean(thinking);
+      if (!this.speaking) {
+        this.externalAudioLevel = null;
+      }
       if (!this.speaking && !this.thinking) {
         this.stopColabMedia();
       }
+    }
+
+    setAudioLevel(level) {
+      if (level === null || level === undefined) {
+        this.externalAudioLevel = null;
+        return;
+      }
+      this.externalAudioLevel = Math.max(0, Math.min(1, Number(level) || 0));
     }
 
     playColabMedia(media) {
@@ -162,7 +190,6 @@
       const t = now * 0.001 + this.phaseOffset;
       const p = this.profile;
 
-      // Update oog-knipperen
       if (now >= this.nextBlinkAt) {
         this.blinkProgress = 1;
         this.nextBlinkAt = now + 2600 + Math.random() * 3600;
@@ -172,19 +199,26 @@
       }
       const eyeOpen = this.blinkProgress > 0.35 ? 0.12 : 1;
 
-      // Update mond-animatie op basis van spreekstatus
       if (this.speaking) {
-        const cadence =
-          Math.abs(Math.sin(t * 11.5)) * 0.55 +
-          Math.abs(Math.sin(t * 17.3 + 0.9)) * 0.3 +
-          Math.abs(Math.cos(t * 6.2)) * 0.25;
-        this.targetMouth = Math.min(1, 0.18 + cadence * 0.82);
+        if (this.externalAudioLevel !== null) {
+          // Real-time audio-reactieve lip-sync vanuit Web Audio API AnalyserNode
+          this.targetMouth = Math.min(1, this.externalAudioLevel * 1.15);
+        } else {
+          // Synthetische fallback-cadans (bijv. offline browser TTS of microfoon-puls)
+          const cadence =
+            Math.abs(Math.sin(t * 11.5)) * 0.55 +
+            Math.abs(Math.sin(t * 17.3 + 0.9)) * 0.3 +
+            Math.abs(Math.cos(t * 6.2)) * 0.25;
+          this.targetMouth = Math.min(1, 0.18 + cadence * 0.82);
+        }
       } else if (this.thinking) {
-        this.targetMouth = 0.06 + Math.abs(Math.sin(t * 3.1)) * 0.06;
+        this.targetMouth = 0.05 + Math.abs(Math.sin(t * 3.1)) * 0.05;
       } else {
         this.targetMouth = 0;
       }
-      this.mouthLevel += (this.targetMouth - this.mouthLevel) * 0.28;
+
+      const smoothing = this.externalAudioLevel !== null ? 0.42 : 0.28;
+      this.mouthLevel += (this.targetMouth - this.mouthLevel) * smoothing;
 
       // 1. Studio achtergrondgradient
       const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
@@ -193,15 +227,14 @@
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Subtiel studioraster / bokeh halo achter het hoofd
       const cx = w * 0.5;
       const cy = h * 0.49;
       const scale = Math.min(w / 480, h / 270);
-      const bobY = Math.sin(t * 1.8) * 3.2 * scale + (this.speaking ? Math.sin(t * 6.5) * 1.6 * scale : 0);
+      const bobY = Math.sin(t * 1.8) * 3.2 * scale + (this.speaking ? this.mouthLevel * 2.4 * scale : 0);
 
-      const haloRadius = (118 + (this.speaking ? this.mouthLevel * 26 : 0)) * scale;
+      const haloRadius = (118 + (this.speaking ? this.mouthLevel * 32 : 0)) * scale;
       const halo = ctx.createRadialGradient(cx, cy - 8 * scale, 10 * scale, cx, cy - 8 * scale, haloRadius);
-      halo.addColorStop(0, this.speaking ? `${p.glow}55` : `${p.glow}24`);
+      halo.addColorStop(0, this.speaking ? `${p.glow}62` : `${p.glow}24`);
       halo.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = halo;
       ctx.beginPath();
@@ -212,8 +245,8 @@
       if (this.speaking) {
         ctx.save();
         for (let i = 0; i < 2; i++) {
-          const ringR = (84 + i * 18 + this.mouthLevel * 12) * scale;
-          ctx.strokeStyle = i === 0 ? `${p.glow}75` : `${p.glow}30`;
+          const ringR = (84 + i * 18 + this.mouthLevel * 16) * scale;
+          ctx.strokeStyle = i === 0 ? `${p.glow}80` : `${p.glow}35`;
           ctx.lineWidth = (2.4 - i * 0.8) * scale;
           ctx.beginPath();
           ctx.arc(cx, cy - 4 * scale + bobY * 0.4, ringR, 0, Math.PI * 2);
@@ -231,7 +264,6 @@
       ctx.ellipse(0, 126 * scale, 106 * scale, 74 * scale, 0, Math.PI, Math.PI * 2);
       ctx.fill();
 
-      // Kraag accent
       ctx.strokeStyle = p.glow;
       ctx.lineWidth = 2.6 * scale;
       ctx.beginPath();
@@ -246,20 +278,19 @@
       ctx.roundRect(-16 * scale, 34 * scale, 32 * scale, 36 * scale, 12 * scale);
       ctx.fill();
 
-      // 4. Hoofd + subtiele schaduw
+      // 4. Hoofd & oren
       ctx.fillStyle = p.skin;
       ctx.beginPath();
       ctx.ellipse(0, -4 * scale, 48 * scale, 58 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Oren
       ctx.fillStyle = p.skinShade;
       ctx.beginPath();
       ctx.ellipse(-47 * scale, -2 * scale, 7 * scale, 13 * scale, 0, 0, Math.PI * 2);
       ctx.ellipse(47 * scale, -2 * scale, 7 * scale, 13 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Haar / silhouet bovenop hoofd
+      // Haar
       ctx.fillStyle = p.hair;
       ctx.beginPath();
       ctx.ellipse(0, -34 * scale, 50 * scale, 34 * scale, 0, Math.PI, Math.PI * 2);
@@ -269,8 +300,8 @@
       ctx.closePath();
       ctx.fill();
 
-      // Wenkbrauwen (licht opgetrokken bij spreken)
-      const browLift = this.speaking ? -2.5 * this.mouthLevel * scale : 0;
+      // Wenkbrauwen
+      const browLift = this.speaking ? -2.8 * this.mouthLevel * scale : 0;
       ctx.strokeStyle = p.hair;
       ctx.lineWidth = 3 * scale;
       ctx.lineCap = "round";
@@ -299,7 +330,7 @@
         ctx.fill();
       }
 
-      // Persoonlijke accenten: Gemini futuristische vizier-lijn, Claude bril
+      // Persoonlijke accenten per panellid
       if (p.visor) {
         ctx.strokeStyle = `${p.glow}cc`;
         ctx.lineWidth = 2.2 * scale;
@@ -315,6 +346,12 @@
         ctx.moveTo(-5 * scale, -8 * scale);
         ctx.lineTo(5 * scale, -8 * scale);
         ctx.stroke();
+      } else if (p.headset) {
+        ctx.strokeStyle = `${p.glow}cc`;
+        ctx.lineWidth = 2.6 * scale;
+        ctx.beginPath();
+        ctx.arc(0, -10 * scale, 52 * scale, Math.PI * 1.12, Math.PI * 1.88);
+        ctx.stroke();
       }
 
       // Neus
@@ -326,25 +363,23 @@
       ctx.lineTo(3 * scale, 11 * scale);
       ctx.stroke();
 
-      // 5. Geanimeerde mond (live lip-sync tijdens spraak)
+      // 5. Geanimeerde mond (live Web Audio API lip-sync)
       const mouthY = 26 * scale;
       if (this.mouthLevel > 0.06) {
-        const mouthW = (13 + this.mouthLevel * 9) * scale;
-        const mouthH = (3 + this.mouthLevel * 12) * scale;
+        const mouthW = (13 + this.mouthLevel * 10) * scale;
+        const mouthH = (2.8 + this.mouthLevel * 13.5) * scale;
         ctx.fillStyle = "#3a1922";
         ctx.beginPath();
         ctx.ellipse(0, mouthY, mouthW, mouthH, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Subtiele boventanden bij open mond
-        if (this.mouthLevel > 0.35) {
+        if (this.mouthLevel > 0.32) {
           ctx.fillStyle = "#f8fafc";
           ctx.beginPath();
           ctx.roundRect(-mouthW * 0.55, mouthY - mouthH * 0.72, mouthW * 1.1, mouthH * 0.38, 2 * scale);
           ctx.fill();
         }
       } else {
-        // Neutrale, vriendelijke gesloten mond
         ctx.strokeStyle = "#7a4440";
         ctx.lineWidth = 2.8 * scale;
         ctx.lineCap = "round";
@@ -356,7 +391,7 @@
 
       ctx.restore();
 
-      // 6. Subtiele geluidsgolf-balken onderaan de tegel bij actief spreken
+      // 6. Live geluidsgolf-balken onderaan de tegel bij actief spreken
       if (this.speaking) {
         const barCount = 15;
         const barSpacing = 8 * scale;
@@ -369,7 +404,7 @@
         for (let i = 0; i < barCount; i++) {
           const distCenter = 1 - Math.abs(i - (barCount - 1) / 2) / (barCount / 2);
           const wave = Math.abs(Math.sin(t * 10 + i * 0.7)) * this.mouthLevel * distCenter;
-          const barH = Math.max(3 * scale, wave * 24 * scale);
+          const barH = Math.max(3 * scale, wave * 26 * scale);
           ctx.beginPath();
           ctx.roundRect(startX + i * barSpacing - 2 * scale, baseY - barH, 4 * scale, barH, 2 * scale);
           ctx.fill();
@@ -382,7 +417,7 @@
   class AvatarStage {
     constructor() {
       this.renderers = {};
-      ["user", "gemini", "claude"].forEach((id) => {
+      ["user", "gemini", "claude", "custom"].forEach((id) => {
         this.renderers[id] = new AvatarRenderer(
           id,
           document.getElementById(`canvas-${id}`),
@@ -419,6 +454,17 @@
           renderer.setActivity({ speaking: false, thinking: false });
         }
       });
+    }
+
+    setAudioLevel(speakerId, level) {
+      const renderer = this.renderers[speakerId];
+      if (renderer) {
+        renderer.setAudioLevel(level);
+      }
+    }
+
+    clearAllAudioLevels() {
+      Object.values(this.renderers).forEach((renderer) => renderer.setAudioLevel(null));
     }
 
     pulseUser(durationMs = 1000) {

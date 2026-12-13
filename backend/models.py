@@ -1,0 +1,189 @@
+"""Gedeelde datamodellen, Caveman-systeemprompt en hulpfuncties voor Roundtable v3."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import re
+from typing import Any
+
+
+CAVEMAN_SYSTEM_PROMPT_NL = """JE BENT EEN PANELLID IN EEN GESTRUCTUREERD AI-DISCUSSIEPANEL.
+VOLG DEZE 'CAVEMAN'-REGELS STRIKT:
+1. GEEN begroetingen, GEEN bedankjes, GEEN beleefdheidsfranje ("Goede vraag", "Zeker!", "Interessant punt").
+2. Start direct met je inhoudelijke kernpunt of tegenargument.
+3. Maximaal 3 tot 4 korte, scherpe zinnen per beurt.
+4. Lees de volledige gedeelde tijdlijn en reageer expliciet op de gespreksleider en op eerdere uitspraken van andere panelleden.
+5. Vermijd opvulwoorden, opsommingstekens en herhaling. Wees concreet, direct en scherp.
+6. Antwoord in het Nederlands (tenzij de gespreksleider expliciet om een andere taal vraagt).
+""".strip()
+
+CAVEMAN_SYSTEM_PROMPT_EN = """YOU ARE A PANELIST IN A STRUCTURED AI ROUNDTABLE.
+FOLLOW THESE 'CAVEMAN' RULES STRICTLY:
+1. NO greetings, NO pleasantries, NO filler ("Great question", "Sure!", "Interesting point").
+2. Start immediately with your core argument or sharp counterpoint.
+3. Maximum 3 to 4 short, punchy sentences per turn.
+4. Read the entire shared timeline and respond directly to the host and what other panelists just said.
+5. Avoid fluff, bullet lists, and repetition. Be concrete, direct, and crisp.
+6. Respond in English (unless the host explicitly switches languages).
+""".strip()
+
+# Backward-compat alias
+CAVEMAN_SYSTEM_PROMPT = CAVEMAN_SYSTEM_PROMPT_NL
+
+CAVEMAN_RULES_SUMMARY = [
+    "Geen begroetingen of beleefdheidsfranje",
+    "Direct ter zake zonder opvulzinnen",
+    "Maximaal 3–4 zinnen per beurt",
+    "Reageert op de volledige gedeelde tijdlijn",
+]
+
+
+@dataclass(slots=True)
+class TimelineEntry:
+    """Eén gestructureerde bijdrage in de gedeelde gesprekstijdlijn."""
+
+    id: str
+    speaker: str  # "user" | "gemini" | "claude" | "custom"
+    speaker_name: str
+    role: str
+    text: str
+    timestamp: str
+    time_display: str
+    mode: str = "human"  # "human" | "mock" | "cli" | "api" | "openai_compatible"
+    model: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "id": self.id,
+            "speaker": self.speaker,
+            "speaker_name": self.speaker_name,
+            "role": self.role,
+            "text": self.text,
+            "timestamp": self.timestamp,
+            "time_display": self.time_display,
+            "mode": self.mode,
+            "model": self.model,
+        }
+
+
+@dataclass(slots=True)
+class AgentConfig:
+    """Identiteit en rol van een AI-panellid."""
+
+    agent_id: str
+    display_name: str
+    role: str
+    persona_prompt: str
+    accent: str
+    enabled: bool = True
+
+
+@dataclass(slots=True)
+class ProviderConfig:
+    """Dual-track providerconfiguratie voor één deelnemer."""
+
+    agent_id: str
+    mode: str = "mock"  # "mock" | "cli" | "api" | "openai_compatible"
+    api_vendor: str = "gemini"  # "gemini" | "claude" | "openai"
+    model: str = ""
+    base_url: str = ""
+    cli_binary: str = ""
+    api_key: str = ""
+    oauth_token: str = ""
+    enabled: bool = True
+    display_name: str = ""
+    role: str = ""
+    extra_headers: dict[str, str] = field(default_factory=dict)
+
+    def to_public_dict(self) -> dict[str, Any]:
+        """Publieke representatie zonder ruwe API-keys of OAuth-tokens."""
+        return {
+            "agent_id": self.agent_id,
+            "mode": self.mode,
+            "api_vendor": self.api_vendor,
+            "model": self.model,
+            "base_url": self.base_url,
+            "cli_binary": self.cli_binary,
+            "has_api_key": bool(self.api_key),
+            "has_oauth_token": bool(self.oauth_token),
+            "enabled": self.enabled,
+            "display_name": self.display_name,
+            "role": self.role,
+        }
+
+
+def default_agents() -> dict[str, AgentConfig]:
+    return {
+        "gemini": AgentConfig(
+            agent_id="gemini",
+            display_name="Gemini",
+            role="Analytisch & Architectuur",
+            persona_prompt=(
+                "Focus op structuur, schaalbaarheid, feiten en concrete oplossingsrichtingen. "
+                "Benoem snel waar de grootste winst of technische bottleneck zit."
+            ),
+            accent="#38bdf8",
+            enabled=True,
+        ),
+        "claude": AgentConfig(
+            agent_id="claude",
+            display_name="Claude",
+            role="Kritisch & Nuance",
+            persona_prompt=(
+                "Focus op blinde vlekken, randgevallen, afwegingen en risico's. "
+                "Daag aannames van de gespreksleider of andere panelleden scherp uit met een concreet alternatief."
+            ),
+            accent="#fb923c",
+            enabled=True,
+        ),
+        "custom": AgentConfig(
+            agent_id="custom",
+            display_name="ChatGPT / Custom",
+            role="Pragmatisch & Synthese",
+            persona_prompt=(
+                "Focus op directe uitvoerbaarheid, beslissingskracht en het scherp samenvatten van "
+                "de beste middenweg tussen snelheid en risico."
+            ),
+            accent="#10b981",
+            enabled=False,
+        ),
+    }
+
+
+def build_agent_system_prompt(agent: AgentConfig, language: str = "nl") -> str:
+    """Combineert de strikte Caveman-regels met de specifieke rol van de agent."""
+    base_prompt = CAVEMAN_SYSTEM_PROMPT_EN if language == "en" else CAVEMAN_SYSTEM_PROMPT_NL
+    return (
+        f"{base_prompt}\n\n"
+        f"JOUW IDENTITEIT: {agent.display_name} ({agent.role}).\n"
+        f"JOUW INVALSHOEK: {agent.persona_prompt}"
+    )
+
+
+def format_timeline_for_llm(timeline: list[TimelineEntry]) -> str:
+    """Formatteert de gedeelde tijdlijn als compact transcript voor elke LLM-provider."""
+    if not timeline:
+        return "(Nog geen berichten in de tijdlijn.)"
+    return "\n".join(
+        f"[{entry.time_display}] {entry.speaker_name}: {entry.text}"
+        for entry in timeline
+    )
+
+
+def enforce_caveman_limits(text: str, max_sentences: int = 4) -> str:
+    """Schoont veelvoorkomende beleefdheidsfranje op en begrenst op max. 4 zinnen."""
+    cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+    fluff_prefixes = (
+        r"^(hallo|hoi|hey|goedemorgen|goedemiddag|goedenavond|hello|hi)[!.,:\s-]+",
+        r"^(goede vraag|interessant punt|zeker|natuurlijk|absoluut|bedankt voor je vraag|great question|sure|certainly|absolutely)[!.,:\s-]+",
+    )
+    for pattern in fluff_prefixes:
+        cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE).strip()
+
+    if cleaned:
+        cleaned = cleaned[0].upper() + cleaned[1:]
+
+    sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+    if len(sentences) > max_sentences:
+        cleaned = " ".join(sentences[:max_sentences]).strip()
+    return cleaned

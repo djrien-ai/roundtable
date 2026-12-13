@@ -2,7 +2,13 @@
   "use strict";
 
   const THEME_KEY = "roundtable_theme";
-  const TTS_RATE_KEY = "roundtable_tts_rate";
+
+  const MODE_LABELS = {
+    mock: "Simulatie",
+    cli: "CLI",
+    api: "API",
+    openai_compatible: "Custom / Ollama",
+  };
 
   const state = {
     ws: null,
@@ -15,12 +21,24 @@
     chatOpen: true,
     cameraOn: true,
     ttsMuted: false,
-    speechRate: Number(localStorage.getItem(TTS_RATE_KEY) || "1.05") || 1.05,
-    voices: [],
-    selectedVoices: {
-      gemini: null,
-      claude: null,
+
+    // Neurale TTS (edge-tts) + Web Audio API lip-sync state
+    ttsLanguage: "nl",
+    ttsRateFactor: 1.05,
+    ttsVoices: {
+      gemini: "nl-BE-ArnaudNeural",
+      claude: "nl-NL-FennaNeural",
+      custom: "nl-BE-DenaNeural",
     },
+    voiceCatalog: null,
+    audioCtx: null,
+    activeAudioSource: null,
+    activeAudioAbort: null,
+    lipSyncRaf: null,
+
+    // Browser Web Speech API fallback voices
+    browserVoices: [],
+
     currentSpeechTurnId: null,
     speechWatchdog: null,
     recognition: null,
@@ -29,9 +47,10 @@
     userPulseTimer: null,
     sessionStart: Date.now(),
     settings: {},
+    providerDetection: null,
+    participantsById: {},
   };
 
-  // Initialiseer geanimeerde avatar-stage
   const avatarStage = new window.RoundtableAvatarStage();
 
   // DOM-referenties
@@ -46,6 +65,7 @@
   const themeToggleBtn = document.getElementById("themeToggleBtn");
   const themeLabel = document.getElementById("themeLabel");
 
+  const videoGrid = document.getElementById("videoGrid");
   const chatSidebar = document.getElementById("chatSidebar");
   const btnToggleChat = document.getElementById("btnToggleChat");
   const btnCloseChat = document.getElementById("btnCloseChat");
@@ -71,9 +91,13 @@
   const sttBannerText = document.getElementById("sttBannerText");
   const cameraOffOverlay = document.getElementById("cameraOffOverlay");
 
+  const btnTurnCustom = document.getElementById("btnTurnCustom");
+  const btnTurnCustomLabel = document.getElementById("btnTurnCustomLabel");
+
   const turnButtons = [
     document.getElementById("btnTurnGemini"),
     document.getElementById("btnTurnClaude"),
+    btnTurnCustom,
     document.getElementById("btnTurnRound"),
   ];
 
@@ -81,30 +105,57 @@
     user: document.getElementById("card-user"),
     gemini: document.getElementById("card-gemini"),
     claude: document.getElementById("card-claude"),
+    custom: document.getElementById("card-custom"),
   };
 
   const tileCaptions = {
     user: document.getElementById("caption-user"),
     gemini: document.getElementById("caption-gemini"),
     claude: document.getElementById("caption-claude"),
+    custom: document.getElementById("caption-custom"),
   };
 
-  // Instellingen modal referenties
+  // Instellingen modal DOM
   const settingsModal = document.getElementById("settingsModal");
   const settingsForm = document.getElementById("settingsForm");
   const btnCloseSettings = document.getElementById("btnCloseSettings");
   const btnCancelSettings = document.getElementById("btnCancelSettings");
+
+  const detectGeminiCli = document.getElementById("detectGeminiCli");
+  const detectClaudeCli = document.getElementById("detectClaudeCli");
+  const detectOllama = document.getElementById("detectOllama");
+  const detectEnvKeys = document.getElementById("detectEnvKeys");
+
+  const geminiMode = document.getElementById("geminiMode");
+  const geminiModel = document.getElementById("geminiModel");
+  const geminiApiKey = document.getElementById("geminiApiKey");
+  const geminiBaseUrl = document.getElementById("geminiBaseUrl");
+  const chipGeminiStatus = document.getElementById("chipGeminiStatus");
+
+  const claudeMode = document.getElementById("claudeMode");
+  const claudeModel = document.getElementById("claudeModel");
+  const claudeApiKey = document.getElementById("claudeApiKey");
+  const claudeBaseUrl = document.getElementById("claudeBaseUrl");
+  const chipClaudeStatus = document.getElementById("chipClaudeStatus");
+
+  const customEnabled = document.getElementById("customEnabled");
+  const customName = document.getElementById("customName");
+  const customMode = document.getElementById("customMode");
+  const customModel = document.getElementById("customModel");
+  const customBaseUrl = document.getElementById("customBaseUrl");
+  const customApiKey = document.getElementById("customApiKey");
+  const chipCustomStatus = document.getElementById("chipCustomStatus");
+
+  const selectTtsLanguage = document.getElementById("selectTtsLanguage");
+  const selectGeminiVoice = document.getElementById("selectGeminiVoice");
+  const selectClaudeVoice = document.getElementById("selectClaudeVoice");
+  const selectCustomVoice = document.getElementById("selectCustomVoice");
+  const inputSpeechRate = document.getElementById("inputSpeechRate");
+  const speechRateValue = document.getElementById("speechRateValue");
+
   const inputAvatarWorkerUrl = document.getElementById("inputAvatarWorkerUrl");
   const btnTestColab = document.getElementById("btnTestColab");
   const colabTestResult = document.getElementById("colabTestResult");
-  const inputGeminiKey = document.getElementById("inputGeminiKey");
-  const inputClaudeKey = document.getElementById("inputClaudeKey");
-  const chipGeminiStatus = document.getElementById("chipGeminiStatus");
-  const chipClaudeStatus = document.getElementById("chipClaudeStatus");
-  const selectGeminiVoice = document.getElementById("selectGeminiVoice");
-  const selectClaudeVoice = document.getElementById("selectClaudeVoice");
-  const inputSpeechRate = document.getElementById("inputSpeechRate");
-  const speechRateValue = document.getElementById("speechRateValue");
 
   const toastContainer = document.getElementById("toastContainer");
 
@@ -117,13 +168,14 @@
     themeLabel.textContent = resolved === "light" ? "Licht" : "Donker";
     try {
       localStorage.setItem(THEME_KEY, resolved);
-    } catch {
-      // Negeer storage fouten in privacy-modus
-    }
+    } catch {}
   }
 
   function initTheme() {
-    const saved = localStorage.getItem(THEME_KEY);
+    let saved = "dark";
+    try {
+      saved = localStorage.getItem(THEME_KEY) || "dark";
+    } catch {}
     applyTheme(saved === "light" ? "light" : "dark");
   }
 
@@ -155,54 +207,78 @@
       toast.style.transform = "translateY(-4px)";
       toast.style.transition = "opacity 0.2s ease, transform 0.2s ease";
       setTimeout(() => toast.remove(), 220);
-    }, 3400);
+    }, 4000);
   }
 
   // =========================================================================
-  // Web Speech API — Text-to-Speech (TTS) + Audio-Lock (`speech_done`)
+  // Web Audio API Context + Neurale edge-tts + Browser Fallback + Audio-Lock
   // =========================================================================
-  function populateVoices() {
+  function ensureAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!state.audioCtx) {
+      state.audioCtx = new AudioCtx();
+    }
+    if (state.audioCtx.state === "suspended") {
+      state.audioCtx.resume().catch(() => {});
+    }
+    return state.audioCtx;
+  }
+
+  function formatRateToEdgePercent(factor) {
+    const pct = Math.round((Number(factor || 1.05) - 1.0) * 100);
+    const clamped = Math.max(-35, Math.min(50, pct));
+    return `${clamped >= 0 ? "+" : ""}${clamped}%`;
+  }
+
+  function parseEdgePercentToFactor(rateStr) {
+    if (typeof rateStr === "number") return rateStr;
+    const match = String(rateStr || "+5%").match(/^([+-]?\d+)%$/);
+    if (!match) return 1.05;
+    return Math.max(0.8, Math.min(1.35, 1 + Number(match[1]) / 100));
+  }
+
+  function populateBrowserFallbackVoices() {
     if (!("speechSynthesis" in window)) return;
-    const allVoices = window.speechSynthesis.getVoices() || [];
-    if (allVoices.length === 0) return;
-
-    state.voices = allVoices;
-    const nlVoices = allVoices.filter((v) => v.lang.toLowerCase().startsWith("nl"));
-    const preferred = nlVoices.length >= 2 ? nlVoices : nlVoices.concat(allVoices.filter((v) => !v.lang.toLowerCase().startsWith("nl")));
-
-    if (!state.selectedVoices.gemini && preferred[0]) {
-      state.selectedVoices.gemini = preferred[0].voiceURI;
-    }
-    if (!state.selectedVoices.claude) {
-      const second = preferred.find((v) => v.voiceURI !== state.selectedVoices.gemini) || preferred[0];
-      if (second) state.selectedVoices.claude = second.voiceURI;
-    }
-
-    renderVoiceSelect(selectGeminiVoice, state.selectedVoices.gemini);
-    renderVoiceSelect(selectClaudeVoice, state.selectedVoices.claude);
+    state.browserVoices = window.speechSynthesis.getVoices() || [];
   }
 
-  function renderVoiceSelect(selectEl, currentUri) {
-    if (!selectEl) return;
-    selectEl.innerHTML = "";
-    const sorted = [...state.voices].sort((a, b) => {
-      const aNl = a.lang.toLowerCase().startsWith("nl") ? 0 : 1;
-      const bNl = b.lang.toLowerCase().startsWith("nl") ? 0 : 1;
-      return aNl - bNl || a.name.localeCompare(b.name);
-    });
-
-    sorted.forEach((voice) => {
-      const option = document.createElement("option");
-      option.value = voice.voiceURI;
-      option.textContent = `${voice.name} (${voice.lang})`;
-      if (voice.voiceURI === currentUri) option.selected = true;
-      selectEl.appendChild(option);
-    });
+  if ("speechSynthesis" in window) {
+    populateBrowserFallbackVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", populateBrowserFallbackVoices);
   }
 
-  function findVoice(agentId) {
-    const uri = state.selectedVoices[agentId];
-    return state.voices.find((v) => v.voiceURI === uri) || null;
+  function stopLipSyncLoop() {
+    if (state.lipSyncRaf) {
+      cancelAnimationFrame(state.lipSyncRaf);
+      state.lipSyncRaf = null;
+    }
+    avatarStage.clearAllAudioLevels();
+  }
+
+  function stopAllSpeech() {
+    if (state.speechWatchdog) {
+      clearTimeout(state.speechWatchdog);
+      state.speechWatchdog = null;
+    }
+    if (state.activeAudioAbort) {
+      state.activeAudioAbort.abort();
+      state.activeAudioAbort = null;
+    }
+    if (state.activeAudioSource) {
+      try {
+        state.activeAudioSource.onended = null;
+        state.activeAudioSource.stop();
+        state.activeAudioSource.disconnect();
+      } catch {}
+      state.activeAudioSource = null;
+    }
+    stopLipSyncLoop();
+    state.currentSpeechTurnId = null;
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    avatarStage.stopAllColabMedia();
   }
 
   function confirmSpeechDone(turnId, reason = "ended") {
@@ -210,6 +286,7 @@
       clearTimeout(state.speechWatchdog);
       state.speechWatchdog = null;
     }
+    stopLipSyncLoop();
     if (!turnId || state.currentSpeechTurnId !== turnId) {
       return;
     }
@@ -218,25 +295,46 @@
     sendPayload({ action: "speech_done", turn_id: turnId, reason });
   }
 
-  function stopAllSpeech() {
-    if (state.speechWatchdog) {
-      clearTimeout(state.speechWatchdog);
-      state.speechWatchdog = null;
+  function speakWithBrowserFallback(entry, turnId) {
+    const speakerId = entry.speaker;
+    if (!("speechSynthesis" in window)) {
+      const silentMs = Math.min(2200, Math.max(900, entry.text.length * 10));
+      state.speechWatchdog = setTimeout(() => confirmSpeechDone(turnId, "unsupported"), silentMs);
+      return;
     }
-    state.currentSpeechTurnId = null;
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(entry.text);
+    const langPrefix = state.ttsLanguage === "en" ? "en" : "nl";
+    utterance.lang = state.ttsLanguage === "en" ? "en-US" : "nl-NL";
+
+    const matching = state.browserVoices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
+    if (matching.length > 0) {
+      const idx = speakerId === "gemini" ? 0 : speakerId === "claude" ? 1 : 2;
+      utterance.voice = matching[idx % matching.length];
     }
-    avatarStage.stopAllColabMedia();
+
+    utterance.pitch = speakerId === "gemini" ? 1.05 : speakerId === "claude" ? 0.88 : 0.98;
+    utterance.rate = state.ttsRateFactor;
+
+    utterance.onstart = () => setActiveSpeaker(speakerId, entry.speaker_name, "speaking");
+    utterance.onend = () => confirmSpeechDone(turnId, "browser_ended");
+    utterance.onerror = () => confirmSpeechDone(turnId, "browser_error");
+
+    const fallbackMs = Math.max(5500, Math.min(26000, entry.text.length * 80 + 4000));
+    state.speechWatchdog = setTimeout(() => confirmSpeechDone(turnId, "fallback_timeout"), fallbackMs);
+
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      confirmSpeechDone(turnId, "browser_exception");
+    }
   }
 
-  function speakAgentTurn(entry, turnId, awaitSpeech, avatarMedia) {
+  async function speakAgentTurn(entry, turnId, awaitSpeech, avatarMedia) {
     const speakerId = entry.speaker;
-
-    // Toon live ondertiteling op de tegel van de sprekende agent
     updateTileCaption(speakerId, entry.text);
 
-    // Start Colab GPU video/frames indien aangeleverd
     if (avatarMedia) {
       avatarStage.playColabMedia(speakerId, avatarMedia);
     }
@@ -245,72 +343,109 @@
 
     state.currentSpeechTurnId = turnId;
 
-    // Als geluid op mute staat of browser geen TTS ondersteunt: bevestig snel met korte lees-pauze
-    if (state.ttsMuted || !("speechSynthesis" in window)) {
-      const silentMs = Math.min(2400, Math.max(900, entry.text.length * 10));
-      state.speechWatchdog = setTimeout(() => {
-        confirmSpeechDone(turnId, state.ttsMuted ? "muted" : "unsupported");
-      }, silentMs);
+    if (state.ttsMuted) {
+      const silentMs = Math.min(2200, Math.max(850, entry.text.length * 10));
+      state.speechWatchdog = setTimeout(() => confirmSpeechDone(turnId, "muted"), silentMs);
       return;
     }
 
-    window.speechSynthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(entry.text);
-    utterance.lang = "nl-NL";
-
-    const voice = findVoice(speakerId);
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang || "nl-NL";
-    }
-
-    // Geef Gemini en Claude twee duidelijk herkenbare stemprofielen
-    if (speakerId === "gemini") {
-      utterance.pitch = 1.06;
-      utterance.rate = Math.min(1.4, state.speechRate * 1.02);
-    } else {
-      utterance.pitch = 0.86;
-      utterance.rate = Math.max(0.78, state.speechRate * 0.96);
-    }
-
-    utterance.onstart = () => {
-      setActiveSpeaker(speakerId, entry.speaker_name, "speaking");
-    };
-
-    utterance.onend = () => {
-      confirmSpeechDone(turnId, "ended");
-    };
-
-    utterance.onerror = () => {
-      confirmSpeechDone(turnId, "error");
-    };
-
-    // Watchdog-fallback als een browser onend mist (bijv. achtergrondtab of geblokkeerde audio)
-    const fallbackMs = Math.max(5500, Math.min(25000, entry.text.length * 80 + 4000));
-    state.speechWatchdog = setTimeout(() => {
-      confirmSpeechDone(turnId, "client_timeout");
-    }, fallbackMs);
+    // Probeer eerst neurale Microsoft edge-tts via POST /api/tts + Web Audio API AnalyserNode lip-sync
+    const controller = new AbortController();
+    state.activeAudioAbort = controller;
 
     try {
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      confirmSpeechDone(turnId, "exception");
-    }
-  }
+      const resp = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          text: entry.text,
+          speaker: speakerId,
+          voice: state.ttsVoices[speakerId] || null,
+          language: state.ttsLanguage,
+          rate: formatRateToEdgePercent(state.ttsRateFactor),
+        }),
+      });
 
-  if ("speechSynthesis" in window) {
-    populateVoices();
-    window.speechSynthesis.addEventListener("voiceschanged", populateVoices);
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+
+      const arrayBuffer = await resp.arrayBuffer();
+      if (state.currentSpeechTurnId !== turnId) return;
+
+      const audioCtx = ensureAudioContext();
+      if (!audioCtx) throw new Error("Geen Web Audio API beschikbaar");
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+
+      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+      if (state.currentSpeechTurnId !== turnId) return;
+
+      const source = audioCtx.createBufferSource();
+      source.buffer = audioBuffer;
+
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.65;
+
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      state.activeAudioSource = source;
+
+      const timeDomain = new Uint8Array(analyser.fftSize);
+      const meterTick = () => {
+        if (state.currentSpeechTurnId !== turnId) {
+          stopLipSyncLoop();
+          return;
+        }
+        analyser.getByteTimeDomainData(timeDomain);
+        let sumSq = 0;
+        for (let i = 0; i < timeDomain.length; i++) {
+          const norm = (timeDomain[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / timeDomain.length);
+        const scaled = Math.min(1, rms * 4.2);
+        avatarStage.setAudioLevel(speakerId, scaled);
+        state.lipSyncRaf = requestAnimationFrame(meterTick);
+      };
+
+      const maxWaitMs = Math.max(4000, Math.round(audioBuffer.duration * 1000) + 2500);
+      state.speechWatchdog = setTimeout(() => {
+        confirmSpeechDone(turnId, "audio_timeout");
+      }, maxWaitMs);
+
+      source.onended = () => {
+        if (state.activeAudioSource === source) {
+          state.activeAudioSource = null;
+        }
+        confirmSpeechDone(turnId, "neural_ended");
+      };
+
+      setActiveSpeaker(speakerId, entry.speaker_name, "speaking");
+      source.start(0);
+      state.lipSyncRaf = requestAnimationFrame(meterTick);
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (state.currentSpeechTurnId !== turnId) return;
+      // Automatische offline/fout fallback naar browser Web Speech API
+      speakWithBrowserFallback(entry, turnId);
+    } finally {
+      if (state.activeAudioAbort === controller) {
+        state.activeAudioAbort = null;
+      }
+    }
   }
 
   // =========================================================================
-  // Web Speech API — Speech-to-Text (Microfoon dicteren)
+  // Web Speech API — Speech-to-Text (Microfoon)
   // =========================================================================
   function toggleMicrophone() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      showToast("Spraak-naar-tekst wordt niet ondersteund door deze browser (gebruik Chrome/Edge/Safari).", "warning");
+      showToast("Spraak-naar-tekst wordt niet ondersteund door deze browser.", "warning");
       return;
     }
 
@@ -320,7 +455,7 @@
     }
 
     const recognition = new SpeechRecognition();
-    recognition.lang = "nl-NL";
+    recognition.lang = state.ttsLanguage === "en" ? "en-US" : "nl-NL";
     recognition.interimResults = true;
     recognition.continuous = false;
     state.recognition = recognition;
@@ -363,15 +498,10 @@
       state.isListening = false;
       btnMic.classList.remove("is-recording");
       sttBanner.classList.add("hidden");
-
-      if (!state.isBusy) {
-        setActiveSpeaker(null);
-      }
+      if (!state.isBusy) setActiveSpeaker(null);
 
       const spoken = finalTranscript.trim();
-      if (spoken) {
-        submitUserMessage(spoken);
-      }
+      if (spoken) submitUserMessage(spoken);
     };
 
     try {
@@ -382,7 +512,7 @@
   }
 
   // =========================================================================
-  // UI Status & Tegels
+  // UI Status, Deelnemertegels & Badges
   // =========================================================================
   function setConnectionStatus(status) {
     state.connected = status === "connected";
@@ -397,14 +527,13 @@
     } else {
       connectionLabel.textContent = "Verbinden...";
     }
-
     syncControls();
   }
 
   function syncControls() {
     const disableTurns = !state.connected || state.isBusy;
     turnButtons.forEach((btn) => {
-      btn.disabled = disableTurns;
+      if (btn) btn.disabled = disableTurns;
     });
     sendBtn.disabled = !state.connected;
     resetBtn.disabled = !state.connected;
@@ -446,14 +575,15 @@
       Object.values(tileCaptions).forEach((el) => el && el.classList.add("hidden"));
     }
 
-    activeBanner.classList.remove("gemini", "claude");
-    if (speakerId === "gemini" || speakerId === "claude") {
-      const label = speakerName || (speakerId === "gemini" ? "Gemini" : "Claude");
+    activeBanner.classList.remove("gemini", "claude", "custom");
+    if (speakerId && speakerId !== "user") {
+      const pInfo = state.participantsById[speakerId];
+      const label = speakerName || (pInfo ? pInfo.name : speakerId);
       activeBanner.classList.add(speakerId);
       activeBannerText.textContent =
         phase === "thinking"
           ? `${label} denkt na (Caveman-modus)...`
-          : `${label} spreekt (audio-lock actief)...`;
+          : `${label} spreekt (neurale audio-lock)...`;
       activeBanner.classList.remove("hidden");
     } else {
       activeBanner.classList.add("hidden");
@@ -482,33 +612,70 @@
 
   function updatePanelAndAvatarBadges(data) {
     panelModeBadge.classList.remove("live");
-    if (data.panel_mode === "live") {
-      panelModeBadge.textContent = "Live API-modus";
+    const pm = data.panel_mode || "mock";
+    if (pm === "mock") {
+      panelModeBadge.textContent = "Simulatiemodus";
+    } else if (pm === "cli") {
+      panelModeBadge.textContent = "Lokale CLI-modus";
       panelModeBadge.classList.add("live");
-    } else if (data.panel_mode === "hybrid") {
+    } else if (pm === "api") {
+      panelModeBadge.textContent = "Directe API-modus";
+      panelModeBadge.classList.add("live");
+    } else if (pm === "openai_compatible") {
+      panelModeBadge.textContent = "Ollama / Custom";
+      panelModeBadge.classList.add("live");
+    } else if (pm === "hybrid") {
       panelModeBadge.textContent = "Hybride modus";
       panelModeBadge.classList.add("live");
     } else {
-      panelModeBadge.textContent = "Simulatiemodus";
+      panelModeBadge.textContent = "Live modus";
+      panelModeBadge.classList.add("live");
     }
 
     const isColab = data.avatar_mode === "colab";
     avatarModeBadge.textContent = isColab ? "Colab GPU Avatar" : "Lokale Avatar";
     avatarModeBadge.classList.toggle("colab", isColab);
 
+    let customActive = false;
     if (Array.isArray(data.participants)) {
       data.participants.forEach((p) => {
+        state.participantsById[p.id] = p;
         const badge = document.getElementById(`mode-${p.id}`);
-        if (!badge) return;
-        const isLive = p.mode === "live";
-        badge.textContent = isLive ? "Live" : "Simulatie";
-        badge.classList.toggle("tag-live", isLive);
-        badge.classList.toggle("tag-mock", !isLive);
+        if (badge) {
+          const isLive = p.mode !== "mock";
+          const modeLabel = MODE_LABELS[p.mode] || p.mode;
+          badge.textContent = isLive && p.model ? `${modeLabel} · ${p.model}` : modeLabel;
+          badge.classList.toggle("tag-live", isLive);
+          badge.classList.toggle("tag-mock", !isLive);
+        }
+
+        const nameEl = document.getElementById(`name-${p.id}`);
+        if (nameEl && p.name) nameEl.textContent = p.name;
+
+        const roleEl = document.getElementById(`role-${p.id}`);
+        if (roleEl && p.role) roleEl.textContent = `· ${p.role}`;
+
+        if (p.id === "custom") {
+          customActive = Boolean(p.enabled);
+          participantCards.custom.classList.toggle("hidden", !customActive);
+          btnTurnCustom.classList.toggle("hidden", !customActive);
+          btnTurnCustomLabel.textContent = (p.name || "Custom").split("/")[0].trim();
+        }
       });
     }
 
+    videoGrid.classList.toggle("has-four", customActive);
+
     if (data.settings) {
       state.settings = data.settings;
+      if (data.settings.tts) {
+        state.ttsLanguage = data.settings.tts.language || "nl";
+        state.ttsRateFactor = parseEdgePercentToFactor(data.settings.tts.rate);
+        state.ttsVoices = { ...state.ttsVoices, ...(data.settings.tts.voices || {}) };
+        if (data.settings.tts.catalog) {
+          state.voiceCatalog = data.settings.tts.catalog;
+        }
+      }
       syncSettingsModalFields();
     }
   }
@@ -541,7 +708,13 @@
     const avatar = document.createElement("div");
     avatar.className = `msg-avatar ${entry.speaker}`;
     avatar.textContent =
-      entry.speaker === "user" ? "JIJ" : entry.speaker === "gemini" ? "G" : "C";
+      entry.speaker === "user"
+        ? "JIJ"
+        : entry.speaker === "gemini"
+        ? "G"
+        : entry.speaker === "claude"
+        ? "C"
+        : (entry.speaker_name || "3").slice(0, 2).toUpperCase();
 
     const body = document.createElement("div");
     body.className = "msg-body";
@@ -557,7 +730,7 @@
     if (entry.speaker !== "user") {
       const modeTag = document.createElement("span");
       modeTag.className = "msg-mode";
-      modeTag.textContent = entry.mode === "live" ? "Live" : "Simulatie";
+      modeTag.textContent = MODE_LABELS[entry.mode] || entry.mode || "Simulatie";
       meta.appendChild(modeTag);
     }
 
@@ -604,32 +777,150 @@
   }
 
   // =========================================================================
-  // Instellingen Modal (OAuth / API / Colab GPU / TTS)
+  // Instellingen Modal v3 + Auto-Detectie (/api/providers/status)
   // =========================================================================
+  async function fetchProviderDetection() {
+    try {
+      const resp = await fetch("/api/providers/status");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.providerDetection = data;
+      renderDetectionBar(data);
+    } catch {}
+  }
+
+  function renderDetectionBar(data) {
+    if (!data) return;
+    const gCli = Boolean(data.cli && data.cli.gemini && data.cli.gemini.available);
+    const cCli = Boolean(data.cli && data.cli.claude && data.cli.claude.available);
+    const ollamaUp = Boolean(data.ollama && data.ollama.running);
+    const keys = data.env_keys || {};
+    const foundKeys = Object.entries(keys)
+      .filter(([, present]) => present)
+      .map(([k]) => k.replace("_API_KEY", "").replace("_OAUTH_TOKEN", ""));
+
+    detectGeminiCli.textContent = gCli ? "gemini CLI: gevonden" : "gemini CLI: niet gevonden";
+    detectGeminiCli.classList.toggle("ok", gCli);
+
+    detectClaudeCli.textContent = cCli ? "claude CLI: gevonden" : "claude CLI: niet gevonden";
+    detectClaudeCli.classList.toggle("ok", cCli);
+
+    detectOllama.textContent = ollamaUp
+      ? `Ollama: actief (${(data.ollama.models || []).length} modellen)`
+      : "Ollama: offline";
+    detectOllama.classList.toggle("ok", ollamaUp);
+
+    detectEnvKeys.textContent =
+      foundKeys.length > 0 ? `.env keys: ${[...new Set(foundKeys)].join(", ")}` : ".env keys: geen";
+    detectEnvKeys.classList.toggle("ok", foundKeys.length > 0);
+  }
+
+  function updateProviderFieldVisibility(agentId, mode) {
+    const baseUrlWrap = document.querySelector(`.field-baseurl-${agentId}`);
+    const keyWrap = document.querySelector(`.field-key-${agentId}`);
+    if (baseUrlWrap) {
+      baseUrlWrap.classList.toggle("hidden", mode !== "openai_compatible");
+    }
+    if (keyWrap) {
+      keyWrap.classList.toggle("hidden", mode === "mock" || mode === "cli");
+    }
+  }
+
+  function renderNeuralVoiceSelects(lang) {
+    const catalog = state.voiceCatalog && state.voiceCatalog.voices ? state.voiceCatalog.voices : null;
+    if (!catalog) return;
+    const options = catalog[lang] || catalog.nl || [];
+    const defaults = (state.voiceCatalog.defaults && state.voiceCatalog.defaults[lang]) || {};
+
+    [
+      { el: selectGeminiVoice, id: "gemini" },
+      { el: selectClaudeVoice, id: "claude" },
+      { el: selectCustomVoice, id: "custom" },
+    ].forEach(({ el, id }) => {
+      if (!el) return;
+      const current = state.ttsVoices[id];
+      const matchesLang = options.some((o) => o.id === current);
+      const selectedId = matchesLang ? current : defaults[id] || (options[0] && options[0].id) || "";
+      el.innerHTML = "";
+      options.forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        opt.textContent = v.label;
+        if (v.id === selectedId) opt.selected = true;
+        el.appendChild(opt);
+      });
+    });
+  }
+
   function syncSettingsModalFields() {
     const s = state.settings || {};
+    const providers = s.providers || {};
+
     inputAvatarWorkerUrl.value = s.avatar_worker_url || "";
 
-    chipGeminiStatus.textContent = s.gemini_configured ? "Live actief" : "Simulatie";
-    chipGeminiStatus.classList.toggle("live", Boolean(s.gemini_configured));
+    const g = providers.gemini || {};
+    geminiMode.value = g.mode || "mock";
+    geminiModel.value = g.model || "gemini-2.5-flash";
+    geminiBaseUrl.value = g.base_url || "http://localhost:11434/v1";
+    chipGeminiStatus.textContent =
+      (MODE_LABELS[g.mode] || "Simulatie") + (g.has_api_key ? " · key ok" : "");
+    chipGeminiStatus.classList.toggle("live", g.mode && g.mode !== "mock");
+    updateProviderFieldVisibility("gemini", geminiMode.value);
 
-    chipClaudeStatus.textContent = s.claude_configured ? "Live actief" : "Simulatie";
-    chipClaudeStatus.classList.toggle("live", Boolean(s.claude_configured));
+    const c = providers.claude || {};
+    claudeMode.value = c.mode || "mock";
+    claudeModel.value = c.model || "claude-sonnet-4-20250514";
+    claudeBaseUrl.value = c.base_url || "http://localhost:11434/v1";
+    chipClaudeStatus.textContent =
+      (MODE_LABELS[c.mode] || "Simulatie") + (c.has_api_key ? " · key ok" : "");
+    chipClaudeStatus.classList.toggle("live", c.mode && c.mode !== "mock");
+    updateProviderFieldVisibility("claude", claudeMode.value);
 
-    inputSpeechRate.value = String(state.speechRate);
-    speechRateValue.textContent = `${state.speechRate.toFixed(2)}x`;
+    const cu = providers.custom || {};
+    customEnabled.checked = Boolean(cu.enabled);
+    customName.value = cu.display_name || "ChatGPT / Custom";
+    customMode.value = cu.mode || "mock";
+    customModel.value = cu.model || "gpt-4o-mini";
+    customBaseUrl.value = cu.base_url || "http://localhost:11434/v1";
+    chipCustomStatus.textContent = cu.enabled
+      ? (MODE_LABELS[cu.mode] || "Simulatie") + (cu.has_api_key ? " · key ok" : "")
+      : "Uitgeschakeld";
+    chipCustomStatus.classList.toggle("live", Boolean(cu.enabled));
+    updateProviderFieldVisibility("custom", customMode.value);
+
+    selectTtsLanguage.value = state.ttsLanguage;
+    inputSpeechRate.value = String(state.ttsRateFactor);
+    speechRateValue.textContent = `${state.ttsRateFactor.toFixed(2)}x (${formatRateToEdgePercent(state.ttsRateFactor)})`;
+    renderNeuralVoiceSelects(state.ttsLanguage);
   }
 
   function openSettingsModal() {
     syncSettingsModalFields();
-    inputGeminiKey.value = "";
-    inputClaudeKey.value = "";
+    geminiApiKey.value = "";
+    claudeApiKey.value = "";
+    customApiKey.value = "";
     settingsModal.classList.remove("hidden");
+    fetchProviderDetection();
   }
 
   function closeSettingsModal() {
     settingsModal.classList.add("hidden");
   }
+
+  document.querySelectorAll(".provider-mode-select").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      updateProviderFieldVisibility(sel.dataset.agent, sel.value);
+    });
+  });
+
+  selectTtsLanguage.addEventListener("change", () => {
+    renderNeuralVoiceSelects(selectTtsLanguage.value);
+  });
+
+  inputSpeechRate.addEventListener("input", () => {
+    const val = Number(inputSpeechRate.value) || 1.05;
+    speechRateValue.textContent = `${val.toFixed(2)}x (${formatRateToEdgePercent(val)})`;
+  });
 
   btnTestColab.addEventListener("click", async () => {
     const url = inputAvatarWorkerUrl.value.trim();
@@ -648,46 +939,47 @@
     }
   });
 
-  inputSpeechRate.addEventListener("input", () => {
-    state.speechRate = Number(inputSpeechRate.value) || 1.05;
-    speechRateValue.textContent = `${state.speechRate.toFixed(2)}x`;
-    try {
-      localStorage.setItem(TTS_RATE_KEY, String(state.speechRate));
-    } catch {}
-  });
-
-  selectGeminiVoice.addEventListener("change", () => {
-    state.selectedVoices.gemini = selectGeminiVoice.value;
-  });
-
-  selectClaudeVoice.addEventListener("change", () => {
-    state.selectedVoices.claude = selectClaudeVoice.value;
-  });
-
   settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
 
+    const rateVal = Number(inputSpeechRate.value) || 1.05;
     const payload = {
       avatar_worker_url: inputAvatarWorkerUrl.value.trim(),
+      tts: {
+        language: selectTtsLanguage.value,
+        rate: formatRateToEdgePercent(rateVal),
+        voices: {
+          gemini: selectGeminiVoice.value,
+          claude: selectClaudeVoice.value,
+          custom: selectCustomVoice.value,
+        },
+      },
+      providers: {
+        gemini: {
+          mode: geminiMode.value,
+          api_vendor: "gemini",
+          model: geminiModel.value.trim(),
+          base_url: geminiBaseUrl.value.trim(),
+          api_key: geminiApiKey.value.trim() || undefined,
+        },
+        claude: {
+          mode: claudeMode.value,
+          api_vendor: "claude",
+          model: claudeModel.value.trim(),
+          base_url: claudeBaseUrl.value.trim(),
+          api_key: claudeApiKey.value.trim() || undefined,
+        },
+        custom: {
+          enabled: customEnabled.checked,
+          display_name: customName.value.trim() || "ChatGPT / Custom",
+          mode: customMode.value,
+          api_vendor: "openai",
+          model: customModel.value.trim(),
+          base_url: customBaseUrl.value.trim(),
+          api_key: customApiKey.value.trim() || undefined,
+        },
+      },
     };
-
-    const gKey = inputGeminiKey.value.trim();
-    if (gKey) {
-      if (gKey.startsWith("ya29.")) {
-        payload.gemini_oauth_token = gKey;
-      } else {
-        payload.gemini_api_key = gKey;
-      }
-    }
-
-    const cKey = inputClaudeKey.value.trim();
-    if (cKey) {
-      if (cKey.startsWith("sk-ant-")) {
-        payload.anthropic_api_key = cKey;
-      } else {
-        payload.claude_oauth_token = cKey;
-      }
-    }
 
     try {
       const resp = await fetch("/api/settings", {
@@ -695,8 +987,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (!resp.ok) throw new Error("Kon instellingen niet opslaan");
-      showToast("Instellingen opgeslagen.", "info");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      showToast("Instellingen lokaal opgeslagen (config.local.json / .env).", "info");
       closeSettingsModal();
     } catch (err) {
       showToast(`Opslaan mislukt: ${err.message}`, "error");
@@ -728,9 +1020,7 @@
     const ws = new WebSocket(wsUrl);
     state.ws = ws;
 
-    ws.addEventListener("open", () => {
-      setConnectionStatus("connected");
-    });
+    ws.addEventListener("open", () => setConnectionStatus("connected"));
 
     ws.addEventListener("message", (event) => {
       let data;
@@ -750,9 +1040,7 @@
       state.reconnectTimer = setTimeout(connectWebSocket, 2200);
     });
 
-    ws.addEventListener("error", () => {
-      ws.close();
-    });
+    ws.addEventListener("error", () => ws.close());
   }
 
   function handleServerEvent(data) {
@@ -776,14 +1064,14 @@
       case "message":
         if (data.entry) {
           appendMessage(data.entry);
-          if (data.entry.speaker === "gemini" || data.entry.speaker === "claude") {
+          if (data.entry.speaker !== "user") {
             speakAgentTurn(
               data.entry,
               data.turn_id,
               Boolean(data.await_speech),
               data.avatar_media || null
             );
-          } else if (data.entry.speaker === "user") {
+          } else {
             updateTileCaption("user", data.entry.text);
           }
         }
@@ -819,7 +1107,7 @@
   }
 
   // =========================================================================
-  // Event Listeners & Toolbar Interacties
+  // Interacties
   // =========================================================================
   function autoResizeInput() {
     messageInput.style.height = "auto";
@@ -827,6 +1115,7 @@
   }
 
   function submitUserMessage(textOverride = null) {
+    ensureAudioContext();
     const text = (textOverride !== null ? textOverride : messageInput.value).trim();
     if (!text) return;
 
@@ -853,14 +1142,14 @@
   });
 
   turnButtons.forEach((btn) => {
+    if (!btn) return;
     btn.addEventListener("click", () => {
+      ensureAudioContext();
       const target = btn.dataset.target;
       if (!target || state.isBusy) return;
 
       const pendingText = messageInput.value.trim();
-      if (pendingText) {
-        submitUserMessage(pendingText);
-      }
+      if (pendingText) submitUserMessage(pendingText);
 
       sendPayload({ action: "request_turn", target, wait_for_speech: true });
     });
@@ -893,10 +1182,11 @@
 
     if (state.ttsMuted && state.currentSpeechTurnId) {
       const activeTurn = state.currentSpeechTurnId;
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      stopAllSpeech();
+      state.currentSpeechTurnId = activeTurn;
       confirmSpeechDone(activeTurn, "user_muted");
     }
-    showToast(state.ttsMuted ? "Spraakuitvoer (TTS) gedempt." : "Spraakuitvoer (TTS) ingeschakeld.");
+    showToast(state.ttsMuted ? "Neurale stemmen (TTS) gedempt." : "Neurale stemmen (TTS) ingeschakeld.");
   });
 
   btnToggleChat.addEventListener("click", () => setChatSidebarOpen(!state.chatOpen));
@@ -930,4 +1220,5 @@
   initTheme();
   startTimer();
   connectWebSocket();
+  fetchProviderDetection();
 })();

@@ -10,9 +10,10 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
-# Environment variables & secrets
+# Environment variables, local config & secrets
 .env
 .env.*
+config.local.json
 
 # macOS & OS metadata
 .DS_Store

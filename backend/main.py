@@ -1,4 +1,4 @@
-"""FastAPI-server met WebSocket-endpoint, TTS audio-lock en Colab avatar-brug voor Roundtable v2."""
+"""FastAPI-server voor Roundtable v3: Dual-Track Providers, Neurale edge-tts, Audio-Lock & Colab Bridge."""
 
 from __future__ import annotations
 
@@ -6,39 +6,50 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.orchestrator import PanelOrchestrator, TurnBusyError
+from backend.tts import NeuralTTSService, TTSUnavailableError
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 app = FastAPI(
     title="Roundtable",
-    description="Lokale Teams-stijl gespreksregisseur met gestructureerde beurtverdeling, TTS audio-lock en Colab GPU avatar-brug.",
-    version="2.0.0",
+    description="Lokale Teams-stijl gespreksregisseur met Dual-Track LLM providers (CLI/API/Ollama), neurale edge-tts stemmen, audio-lock en Colab GPU avatar-brug.",
+    version="3.0.0",
 )
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 orchestrator = PanelOrchestrator()
+tts_service = NeuralTTSService()
 
 
 class SettingsPayload(BaseModel):
     avatar_worker_url: str | None = None
+    tts: dict[str, Any] | None = None
+    providers: dict[str, dict[str, Any]] | None = None
+    # Backward-compat platte velden
     gemini_api_key: str | None = None
     gemini_oauth_token: str | None = None
-    gemini_model: str | None = None
     anthropic_api_key: str | None = None
     claude_oauth_token: str | None = None
-    claude_model: str | None = None
 
 
 class AvatarTestPayload(BaseModel):
     url: str | None = None
+
+
+class TTSRequestPayload(BaseModel):
+    text: str
+    speaker: str = "gemini"
+    voice: str | None = None
+    language: str | None = None
+    rate: str | float | None = None
 
 
 class ConnectionManager:
@@ -58,7 +69,6 @@ class ConnectionManager:
     def disconnect(self, websocket: WebSocket) -> None:
         self._connections.discard(websocket)
         if not self._connections:
-            # Voorkom dat een verweesde audio-lock blijft hangen als alle browsers sluiten
             orchestrator.cancel_active_speech()
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
@@ -92,43 +102,81 @@ def _start_turn_task(coro: Any) -> None:
 
 @app.get("/")
 async def serve_index() -> FileResponse:
-    """Levert de Teams-stijl Roundtable webinterface."""
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
 @app.get("/api/health")
 async def health_check() -> dict[str, Any]:
-    """Healthcheck voor startscript en statusbewaking."""
     return {
         "status": "ok",
-        "version": "2.0.0",
+        "version": "3.0.0",
         "mode": orchestrator.get_panel_mode(),
         "avatar_mode": orchestrator.avatar_bridge.mode,
         "avatar_worker_url": orchestrator.avatar_bridge.url,
+        "enabled_agents": orchestrator.get_enabled_agent_ids(),
         "messages": len(orchestrator.timeline),
         "is_busy": orchestrator.is_busy,
     }
 
 
+@app.get("/api/providers/status")
+async def providers_status() -> dict[str, Any]:
+    """Automatische detectie van lokale CLI-tools (`gemini`, `claude`), `.env` keys en lokale Ollama."""
+    return await orchestrator.get_providers_status()
+
+
 @app.get("/api/settings")
 async def get_settings() -> dict[str, Any]:
-    """Haalt de actuele instellingen (zonder ruwe geheimen) op."""
     return orchestrator.get_settings()
 
 
 @app.post("/api/settings")
 async def update_settings(payload: SettingsPayload) -> dict[str, Any]:
-    """Werkt AVATAR_WORKER_URL en/of API/OAuth-instellingen live bij."""
     updates = payload.model_dump(exclude_none=True)
-    updated = orchestrator.update_settings(updates)
+    updated = orchestrator.update_settings(updates, persist=True)
     await manager.broadcast(orchestrator.get_state())
     return {"status": "ok", "settings": updated}
 
 
 @app.post("/api/avatar-worker/test")
 async def test_avatar_worker(payload: AvatarTestPayload) -> dict[str, Any]:
-    """Test de bereikbaarheid van de geconfigureerde Google Colab Avatar Worker."""
     return await orchestrator.avatar_bridge.check_health(url_override=payload.url)
+
+
+@app.get("/api/tts/voices")
+async def get_tts_voices() -> dict[str, Any]:
+    return NeuralTTSService.get_catalog()
+
+
+@app.post("/api/tts")
+async def synthesize_tts(payload: TTSRequestPayload) -> Response:
+    """Genereert natuurlijke neurale spraak (audio/mpeg) via Microsoft `edge-tts`."""
+    language = payload.language or orchestrator.tts_settings.get("language", "nl")
+    rate = payload.rate if payload.rate is not None else orchestrator.tts_settings.get("rate", "+5%")
+    configured_voices = orchestrator.tts_settings.get("voices", {})
+
+    try:
+        audio_bytes, voice_used = await tts_service.synthesize(
+            text=payload.text,
+            speaker=payload.speaker,
+            language=language,
+            voice_override=payload.voice,
+            configured_voices=configured_voices,
+            rate=rate,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TTSUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    return Response(
+        content=audio_bytes,
+        media_type="audio/mpeg",
+        headers={
+            "X-TTS-Voice": voice_used,
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.websocket("/ws")
@@ -152,13 +200,13 @@ async def panel_websocket(websocket: WebSocket) -> None:
             elif action == "update_settings":
                 updates = payload.get("settings")
                 if isinstance(updates, dict):
-                    orchestrator.update_settings(updates)
+                    orchestrator.update_settings(updates, persist=True)
                     await manager.broadcast(orchestrator.get_state())
                     await manager.broadcast(
                         {
                             "type": "notice",
                             "level": "info",
-                            "message": "Instellingen bijgewerkt.",
+                            "message": "Instellingen lokaal opgeslagen.",
                         }
                     )
             elif action in ("reset", "hangup"):
@@ -203,7 +251,7 @@ async def _handle_request_turn(websocket: WebSocket, payload: dict[str, Any]) ->
     wait_for_speech = bool(payload.get("wait_for_speech", True)) and manager.has_connections
 
     try:
-        if target in ("gemini", "claude"):
+        if target in orchestrator.agents:
             await orchestrator.run_agent_turn(
                 target,
                 manager.broadcast,
@@ -212,20 +260,20 @@ async def _handle_request_turn(websocket: WebSocket, payload: dict[str, Any]) ->
         elif target == "round":
             await orchestrator.run_round(
                 manager.broadcast,
-                order=["gemini", "claude"],
+                order=orchestrator.get_enabled_agent_ids(),
                 wait_for_speech=wait_for_speech,
             )
         else:
             await websocket.send_json(
                 {
                     "type": "error",
-                    "message": f"Ongeldig beurtdoel: '{target}'. Kies gemini, claude of round.",
+                    "message": f"Ongeldig beurtdoel: '{target}'.",
                 }
             )
     except asyncio.CancelledError:
         orchestrator.cancel_active_speech()
         raise
-    except TurnBusyError as exc:
+    except (TurnBusyError, ValueError) as exc:
         await websocket.send_json({"type": "error", "message": str(exc)})
     except Exception as exc:
         await websocket.send_json(
