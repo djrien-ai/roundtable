@@ -15,8 +15,9 @@ class MockLLMProvider(BaseLLMProvider):
     mode = "mock"
     model_name = "mock-caveman-v3"
 
-    def __init__(self, language: str = "nl") -> None:
+    def __init__(self, language: str = "nl", scenario: str = "standard") -> None:
         self.language = language
+        self.scenario = scenario
         self._turn_counters: dict[str, int] = {"gemini": 0, "claude": 0, "custom": 0}
 
     @staticmethod
@@ -51,7 +52,9 @@ class MockLLMProvider(BaseLLMProvider):
             else None
         )
 
-        if self.language == "en":
+        if self.scenario == "gta_vi":
+            response = self._generate_gta_vi(agent.agent_id, topic, last_entry, other_speaker, idx)
+        elif self.language == "en":
             response = self._generate_en(agent.agent_id, topic, last_entry, other_speaker, idx)
         else:
             response = self._generate_nl(agent.agent_id, topic, last_entry, other_speaker, idx)
@@ -198,4 +201,89 @@ class MockLLMProvider(BaseLLMProvider):
             f"Merge speed and guardrails on {topic} into one reversible seven-day pilot. "
             "Pick one owner, two hard exit metrics, and drop everything outside that line. "
             "Decide next steps on real outcomes rather than opinions."
+        )
+
+    @staticmethod
+    def _generate_gta_vi(
+        agent_id: str,
+        topic: str,
+        last_entry: TimelineEntry | None,
+        other_speaker: str | None,
+        idx: int,
+    ) -> str:
+        if not last_entry:
+            if agent_id == "gemini":
+                return (
+                    "Luce, keep the noise down—we don't even have a target locked yet. "
+                    "Drop the details on the job and I'll tell you if Vice City PD is gonna box us in before we hit the causeway. "
+                    "No sloppy jobs, not tonight."
+                )
+            return (
+                "Come on, Jase, stop sweating the sirens before we even start the engine. "
+                "Give us the score and watch how fast we turn Leonida upside down. "
+                "We didn't come to Vice City to play it safe, partner."
+            )
+
+        if agent_id == "gemini":  # Jason
+            if other_speaker:
+                variants = [
+                    (
+                        f"Easy, Luce—you're rushing {topic} like Vice City PD isn't already running plates down Ocean Beach. "
+                        "If the getaway ride stalls or the back alley's blocked, we're both eating asphalt before midnight. "
+                        "Let me scout the exit first, then we move clean and fast."
+                    ),
+                    (
+                        f"Luce, I hear you on {topic}, and yeah the payout's real, but half this city's wired with cameras. "
+                        "Swap the plates, kill the tracker, and keep it under ninety seconds once we step inside. "
+                        "I've got your back, just don't get us pinched for ego."
+                    ),
+                ]
+                return variants[idx % len(variants)]
+            variants = [
+                (
+                    f"Look, on {topic}, I'm checking the exit before I touch a single dollar. "
+                    "Vice City heat rolls in under three minutes, so we need a quiet V8 parked two blocks off the strip. "
+                    "Keep it tight, Luce—in, out, zero heroes."
+                ),
+                (
+                    f"I don't love how loud {topic} sounds, especially with Leonida patrol swarming the bridge tonight. "
+                    "Give me clean comms, a backup car by the marina, and a hard cutoff if a silent alarm trips. "
+                    "Surviving pays way better than getting famous."
+                ),
+            ]
+            return variants[idx % len(variants)]
+
+        if agent_id == "claude":  # Lucia
+            if other_speaker:
+                variants = [
+                    (
+                        f"Come on, Jase, if we wait until everything's spotless on {topic}, some other crew walks out with our cash. "
+                        "Trust me, babe—we hit hard, take the main door before security blinks, and disappear into the Wynwood traffic. "
+                        "You drive like hell and I'll handle the vault."
+                    ),
+                    (
+                        f"Relax, partner, you always sound like my parole officer right before a big score like {topic}. "
+                        "Speed beats overthinking every single time in Vice City, and you know we've pulled off uglier jobs with half the prep. "
+                        "Stop worrying about the heat and grab the keys, Jase."
+                    ),
+                ]
+                return variants[idx % len(variants)]
+            variants = [
+                (
+                    f"Now we're talking—{topic} is exactly the kind of move that gets us out of cheap motels for good. "
+                    "Come on, Jase, stop staring at the police scanner and lock in with me on this. "
+                    "We hit before midnight while the beach traffic jams up the cruisers."
+                ),
+                (
+                    f"Forget small-time hustles, {topic} is our shot to run Vice City instead of scraping by. "
+                    "Give me ninety seconds inside, Jase on the wheel, and nobody in Leonida touches us. "
+                    "You in, babe, or are we playing tourist all week?"
+                ),
+            ]
+            return variants[idx % len(variants)]
+
+        return (
+            f"You two quit arguing over {topic}—Jason's right about the heat, and Lucia's right about the window closing. "
+            "I'll stash a clean ride by the docks with swapped Florida tags and monitor dispatch. "
+            "Hit it in two minutes flat and don't leave a trace."
         )

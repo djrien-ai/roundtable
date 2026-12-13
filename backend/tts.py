@@ -20,10 +20,25 @@ DEFAULT_VOICES: dict[str, dict[str, str]] = {
         "custom": "nl-BE-DenaNeural",
     },
     "en": {
-        "gemini": "en-US-AndrewNeural",
-        "claude": "en-GB-SoniaNeural",
-        "custom": "en-US-AriaNeural",
+        "gemini": "en-US-ChristopherNeural",
+        "claude": "en-US-JennyNeural",
+        "custom": "en-US-AvaNeural",
     },
+}
+
+GTA_VI_VOICES: dict[str, str] = {
+    "gemini": "en-US-ChristopherNeural",
+    "claude": "en-US-JennyNeural",
+    "custom": "en-US-AriaNeural",
+}
+
+VOICE_FALLBACKS: dict[str, str] = {
+    "en-US-AndrewNeural": "en-US-ChristopherNeural",
+    "en-US-ChristopherNeural": "en-US-GuyNeural",
+    "en-US-JennyNeural": "en-US-AvaNeural",
+    "en-US-AvaNeural": "en-US-AriaNeural",
+    "nl-BE-ArnaudNeural": "nl-NL-MaartenNeural",
+    "nl-NL-FennaNeural": "nl-BE-DenaNeural",
 }
 
 VOICE_CATALOG: dict[str, list[dict[str, str]]] = {
@@ -35,11 +50,13 @@ VOICE_CATALOG: dict[str, list[dict[str, str]]] = {
         {"id": "nl-NL-ColetteNeural", "label": "Colette (Nederlands · Vrouw)"},
     ],
     "en": [
+        {"id": "en-US-ChristopherNeural", "label": "Christopher (US · Male — Jason)"},
         {"id": "en-US-AndrewNeural", "label": "Andrew (US · Male)"},
-        {"id": "en-GB-SoniaNeural", "label": "Sonia (UK · Female)"},
+        {"id": "en-US-JennyNeural", "label": "Jenny (US · Female — Lucia)"},
+        {"id": "en-US-AvaNeural", "label": "Ava (US · Female — Expressive)"},
         {"id": "en-US-AriaNeural", "label": "Aria (US · Female)"},
+        {"id": "en-GB-SoniaNeural", "label": "Sonia (UK · Female)"},
         {"id": "en-GB-RyanNeural", "label": "Ryan (UK · Male)"},
-        {"id": "en-US-GuyNeural", "label": "Guy (US · Male)"},
     ],
 }
 
@@ -76,7 +93,15 @@ class NeuralTTSService:
         language: str = "nl",
         voice_override: str | None = None,
         configured_voices: dict[str, str] | None = None,
+        scenario: str = "standard",
     ) -> str:
+        if scenario == "gta_vi":
+            if voice_override and voice_override.strip().lower().startswith("en-"):
+                return voice_override.strip()
+            if configured_voices and str(configured_voices.get(speaker, "")).lower().startswith("en-"):
+                return str(configured_voices[speaker]).strip()
+            return GTA_VI_VOICES.get(speaker, GTA_VI_VOICES["gemini"])
+
         lang = "en" if str(language).lower().startswith("en") else "nl"
         if voice_override and voice_override.strip():
             return voice_override.strip()
@@ -89,6 +114,7 @@ class NeuralTTSService:
     def get_catalog() -> dict[str, Any]:
         return {
             "defaults": DEFAULT_VOICES,
+            "gta_vi_defaults": GTA_VI_VOICES,
             "voices": VOICE_CATALOG,
         }
 
@@ -100,6 +126,7 @@ class NeuralTTSService:
         voice_override: str | None = None,
         configured_voices: dict[str, str] | None = None,
         rate: str | float | None = "+5%",
+        scenario: str = "standard",
     ) -> tuple[bytes, str]:
         cleaned = (text or "").strip()
         if not cleaned:
@@ -110,23 +137,35 @@ class NeuralTTSService:
             language=language,
             voice_override=voice_override,
             configured_voices=configured_voices,
+            scenario=scenario,
         )
         rate_str = normalize_edge_rate(rate)
 
-        async def _generate_bytes() -> bytes:
-            communicate = edge_tts.Communicate(cleaned, voice=voice, rate=rate_str)
+        async def _generate_bytes(target_voice: str) -> bytes:
+            communicate = edge_tts.Communicate(cleaned, voice=target_voice, rate=rate_str)
             chunks: list[bytes] = []
             async for chunk in communicate.stream():
                 if chunk.get("type") == "audio" and chunk.get("data"):
                     chunks.append(chunk["data"])
             return b"".join(chunks)
 
-        try:
-            audio_bytes = await asyncio.wait_for(_generate_bytes(), timeout=self.timeout_seconds)
-        except Exception as exc:
-            raise TTSUnavailableError(f"Neurale TTS (edge-tts) tijdelijk niet beschikbaar: {exc}") from exc
+        candidates = [voice]
+        fallback_voice = VOICE_FALLBACKS.get(voice)
+        if fallback_voice and fallback_voice not in candidates:
+            candidates.append(fallback_voice)
 
-        if not audio_bytes:
-            raise TTSUnavailableError("edge-tts gaf een lege audiostream terug.")
+        last_exc: Exception | None = None
+        for candidate_voice in candidates:
+            try:
+                audio_bytes = await asyncio.wait_for(
+                    _generate_bytes(candidate_voice),
+                    timeout=self.timeout_seconds,
+                )
+                if audio_bytes:
+                    return audio_bytes, candidate_voice
+            except Exception as exc:
+                last_exc = exc
 
-        return audio_bytes, voice
+        raise TTSUnavailableError(
+            f"Neurale TTS (edge-tts) tijdelijk niet beschikbaar: {last_exc}"
+        ) from last_exc

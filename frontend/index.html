@@ -32,9 +32,20 @@
       </div>
 
       <div class="topbar-right">
+        <!-- Scenario / Persona Toggle -->
+        <select
+          id="scenarioSelect"
+          class="scenario-select"
+          aria-label="Kies gespreksscenario"
+          title="Schakel tussen Standard AI en GTA VI Vice City (Jason &amp; Lucia)"
+        >
+          <option value="standard">Scenario: Standard AI (Dutch/English)</option>
+          <option value="gta_vi">Scenario: GTA VI - Vice City (Jason &amp; Lucia)</option>
+        </select>
+
         <div class="caveman-pill" id="cavemanPill" tabindex="0" role="button" aria-expanded="false">
           <span aria-hidden="true">⚡</span>
-          <span>Caveman-regels</span>
+          <span id="rulesPillLabel">Caveman-regels</span>
           <div class="caveman-popover" id="cavemanPopover" role="tooltip">
             <div class="popover-title">Strikte panelregels</div>
             <ul id="cavemanRulesList">
@@ -113,7 +124,7 @@
 
             <div class="tile-top-bar">
               <div class="tile-badge-stack">
-                <span class="ai-badge ai-badge-gemini" id="ai-badge-gemini">AI · Gemini (Jason)</span>
+                <span class="ai-badge ai-badge-gemini" id="ai-badge-gemini">AI · Gemini</span>
                 <span class="provider-tag tag-mock" id="mode-gemini">Simulatie</span>
               </div>
               <span class="speaking-pill">
@@ -127,7 +138,7 @@
             <div class="tile-bottom-bar">
               <div class="tile-nameplate">
                 <span class="mic-dot" aria-hidden="true"></span>
-                <span class="participant-name" id="name-gemini">Gemini (Jason - GTA VI)</span>
+                <span class="participant-name" id="name-gemini">Gemini</span>
                 <span class="participant-role" id="role-gemini">· Analytisch &amp; Architectuur</span>
               </div>
               <span class="stream-badge hidden" id="stream-badge-gemini">MuseTalk GPU</span>
@@ -144,7 +155,7 @@
 
             <div class="tile-top-bar">
               <div class="tile-badge-stack">
-                <span class="ai-badge ai-badge-claude" id="ai-badge-claude">AI · Claude (Lucia)</span>
+                <span class="ai-badge ai-badge-claude" id="ai-badge-claude">AI · Claude</span>
                 <span class="provider-tag tag-mock" id="mode-claude">Simulatie</span>
               </div>
               <span class="speaking-pill">
@@ -158,7 +169,7 @@
             <div class="tile-bottom-bar">
               <div class="tile-nameplate">
                 <span class="mic-dot" aria-hidden="true"></span>
-                <span class="participant-name" id="name-claude">Claude (Lucia - GTA VI)</span>
+                <span class="participant-name" id="name-claude">Claude</span>
                 <span class="participant-role" id="role-claude">· Kritisch &amp; Nuance</span>
               </div>
               <span class="stream-badge hidden" id="stream-badge-claude">MuseTalk GPU</span>
@@ -256,13 +267,13 @@
 
           <!-- Handmatige beurt-knoppen + Barge-in Onderbreken -->
           <div class="toolbar-turns" role="group" aria-label="Beurtverdeling">
-            <button type="button" class="btn-turn btn-turn-gemini" id="btnTurnGemini" data-target="gemini" title="Geef beurt aan Gemini">
+            <button type="button" class="btn-turn btn-turn-gemini" id="btnTurnGemini" data-target="gemini" title="Geef beurt aan Gemini / Jason">
               <span class="dot dot-gemini"></span>
-              <span>Gemini</span>
+              <span id="btnTurnGeminiLabel">Gemini</span>
             </button>
-            <button type="button" class="btn-turn btn-turn-claude" id="btnTurnClaude" data-target="claude" title="Geef beurt aan Claude">
+            <button type="button" class="btn-turn btn-turn-claude" id="btnTurnClaude" data-target="claude" title="Geef beurt aan Claude / Lucia">
               <span class="dot dot-claude"></span>
-              <span>Claude</span>
+              <span id="btnTurnClaudeLabel">Claude</span>
             </button>
             <button type="button" class="btn-turn btn-turn-custom hidden" id="btnTurnCustom" data-target="custom" title="Geef beurt aan 3e deelnemer">
               <span class="dot dot-custom"></span>
@@ -330,13 +341,13 @@
 
         <div class="transcript-feed" id="transcriptFeed" aria-live="polite">
           <div class="empty-state" id="emptyState">
-            <div class="empty-badge">Roundtable v4 · Auto-Flow actief</div>
-            <h3>Start een natuurlijk panelgesprek</h3>
-            <p>
+            <div class="empty-badge" id="emptyBadge">Roundtable v4 · Auto-Flow actief</div>
+            <h3 id="emptyTitle">Start een natuurlijk panelgesprek</h3>
+            <p id="emptyDesc">
               Typ en druk op <strong>Enter</strong> (of zet je <strong>Mic</strong> aan) — het panel reageert direct.
               Noem je <em>"Claude, ..."</em> eerst? Dan krijgt Claude direct als eerste het woord. Druk op <strong>Spatiebalk</strong> om te onderbreken.
             </p>
-            <div class="starter-prompts">
+            <div class="starter-prompts" id="starterPrompts">
               <button type="button" class="starter-chip" data-prompt="Moeten we voor onze MVP eerst een monolith bouwen of direct microservices opzetten?">
                 Monolith vs. microservices
               </button>
@@ -403,6 +414,21 @@
           <span class="detect-chip" id="detectOllama">Ollama: ...</span>
           <span class="detect-chip" id="detectEnvKeys">.env keys: ...</span>
         </div>
+
+        <!-- Scenario / Persona keuze -->
+        <fieldset class="settings-section">
+          <legend>Scenario &amp; Persona Mode</legend>
+          <div class="field-group">
+            <label class="field-label" for="modalScenarioSelect">Actief scenario</label>
+            <select id="modalScenarioSelect">
+              <option value="standard">Scenario: Standard AI (Dutch/English)</option>
+              <option value="gta_vi">Scenario: GTA VI - Vice City (Jason &amp; Lucia)</option>
+            </select>
+          </div>
+          <p class="field-hint">
+            In <strong>GTA VI Mode</strong> spreken Jason (<code>en-US-ChristopherNeural</code>) en Lucia (<code>en-US-JennyNeural</code>) informeel Amerikaans Engels als criminele partners in Vice City.
+          </p>
+        </fieldset>
 
         <!-- Fotorealistische Portretten (assets/avatars/) + Colab GPU Worker -->
         <fieldset class="settings-section">

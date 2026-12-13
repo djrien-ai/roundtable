@@ -191,11 +191,13 @@ class LocalConfigStore:
             if isinstance(stored.get("avatar_worker_url"), str)
             else os.getenv("AVATAR_WORKER_URL", "")
         )
+        scenario = stored.get("scenario") if stored.get("scenario") in ("standard", "gta_vi") else "standard"
         tts_settings = stored.get("tts", {}) if isinstance(stored.get("tts"), dict) else {}
 
         return {
             "providers": defaults,
             "avatar_worker_url": (avatar_url or "").strip(),
+            "scenario": scenario,
             "tts": {
                 "language": tts_settings.get("language", "nl") if tts_settings.get("language") in ("nl", "en") else "nl",
                 "rate": tts_settings.get("rate", "+5%"),
@@ -208,11 +210,13 @@ class LocalConfigStore:
         providers: dict[str, ProviderConfig],
         avatar_worker_url: str,
         tts_settings: dict[str, Any],
+        scenario: str = "standard",
         secrets_to_persist: dict[str, str] | None = None,
     ) -> None:
         """Schrijft niet-geheime instellingen naar `config.local.json` en API-keys naar `.env`."""
         payload = {
             "avatar_worker_url": avatar_worker_url,
+            "scenario": scenario,
             "tts": tts_settings,
             "providers": {
                 agent_id: {

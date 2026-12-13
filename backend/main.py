@@ -33,6 +33,7 @@ orchestrator = PanelOrchestrator(tts_service=tts_service)
 
 class SettingsPayload(BaseModel):
     avatar_worker_url: str | None = None
+    scenario: str | None = None
     tts: dict[str, Any] | None = None
     providers: dict[str, dict[str, Any]] | None = None
     gemini_api_key: str | None = None
@@ -51,6 +52,7 @@ class TTSRequestPayload(BaseModel):
     voice: str | None = None
     language: str | None = None
     rate: str | float | None = None
+    scenario: str | None = None
 
 
 class ConnectionManager:
@@ -124,6 +126,7 @@ async def health_check() -> dict[str, Any]:
     return {
         "status": "ok",
         "version": "4.0.0",
+        "scenario": orchestrator.scenario,
         "mode": orchestrator.get_panel_mode(),
         "avatar_mode": orchestrator.avatar_bridge.mode,
         "avatar_worker_url": orchestrator.avatar_bridge.url,
@@ -200,7 +203,12 @@ async def get_tts_voices() -> dict[str, Any]:
 @app.post("/api/tts")
 async def synthesize_tts(payload: TTSRequestPayload) -> Response:
     """Genereert natuurlijke neurale spraak (audio/mpeg) via Microsoft `edge-tts`."""
-    language = payload.language or orchestrator.tts_settings.get("language", "nl")
+    scenario = payload.scenario or orchestrator.scenario
+    language = (
+        "en"
+        if scenario == "gta_vi"
+        else (payload.language or orchestrator.tts_settings.get("language", "nl"))
+    )
     rate = payload.rate if payload.rate is not None else orchestrator.tts_settings.get("rate", "+5%")
     configured_voices = orchestrator.tts_settings.get("voices", {})
 
@@ -212,6 +220,7 @@ async def synthesize_tts(payload: TTSRequestPayload) -> Response:
             voice_override=payload.voice,
             configured_voices=configured_voices,
             rate=rate,
+            scenario=scenario,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -248,6 +257,23 @@ async def panel_websocket(websocket: WebSocket) -> None:
                 orchestrator.confirm_speech_done(str(turn_id) if turn_id else None)
             elif action == "interrupt":
                 await _handle_interrupt()
+            elif action == "set_scenario":
+                new_scenario = str(payload.get("scenario", "")).strip()
+                if new_scenario in ("standard", "gta_vi"):
+                    orchestrator.update_settings({"scenario": new_scenario}, persist=True)
+                    await manager.broadcast(orchestrator.get_state())
+                    label = (
+                        "GTA VI — Vice City (Jason & Lucia)"
+                        if new_scenario == "gta_vi"
+                        else "Standard AI (Dutch/English)"
+                    )
+                    await manager.broadcast(
+                        {
+                            "type": "notice",
+                            "level": "info",
+                            "message": f"Scenario gewijzigd naar: {label}",
+                        }
+                    )
             elif action == "update_settings":
                 updates = payload.get("settings")
                 if isinstance(updates, dict):

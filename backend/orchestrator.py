@@ -22,6 +22,9 @@ import uuid
 from backend.avatar_bridge import AvatarWorkerClient
 from backend.models import (
     CAVEMAN_RULES_SUMMARY,
+    GTA_VI_RULES_SUMMARY,
+    SCENARIO_GTA_VI,
+    SCENARIO_STANDARD,
     AgentConfig,
     ProviderConfig,
     TimelineEntry,
@@ -66,10 +69,14 @@ class PanelOrchestrator:
         loaded = self.config_store.load()
         self.provider_configs: dict[str, ProviderConfig] = loaded["providers"]
         self.avatar_bridge = AvatarWorkerClient(worker_url=loaded["avatar_worker_url"])
+        self.scenario: str = loaded.get("scenario", SCENARIO_STANDARD)
         self.tts_settings: dict[str, Any] = loaded["tts"]
         self._sync_tts_voice_defaults()
 
-        self._mock_provider = MockLLMProvider(language=self.tts_settings["language"])
+        self._mock_provider = MockLLMProvider(
+            language=self.tts_settings["language"],
+            scenario=self.scenario,
+        )
         self.providers: dict[str, BaseLLMProvider] = {}
         self._rebuild_all_providers()
 
@@ -97,6 +104,7 @@ class PanelOrchestrator:
 
     def _rebuild_all_providers(self) -> None:
         self._mock_provider.language = self.tts_settings.get("language", "nl")
+        self._mock_provider.scenario = self.scenario
         self.providers = {}
         for agent_id, cfg in self.provider_configs.items():
             if agent_id in self.agents:
@@ -139,9 +147,9 @@ class PanelOrchestrator:
             cfg = self.agents[agent_id]
             candidates = {agent_id.lower()}
             if agent_id == "gemini":
-                candidates.add("jason")
+                candidates.update({"jason", "jase"})
             elif agent_id == "claude":
-                candidates.add("lucia")
+                candidates.update({"lucia", "luce"})
             # Voeg losse naamdelen toe (bijv. "ChatGPT / Custom" -> "chatgpt", "custom")
             for part in re.split(r"[\s/·,-]+", cfg.display_name.lower()):
                 cleaned = part.strip()
@@ -205,10 +213,39 @@ class PanelOrchestrator:
     async def get_providers_status(self) -> dict[str, Any]:
         return await detect_environment_status(self.provider_configs)
 
+    def get_effective_agent_meta(self, agent_id: str) -> dict[str, str]:
+        cfg = self.agents[agent_id]
+        if self.scenario == SCENARIO_GTA_VI:
+            if agent_id == "gemini":
+                return {
+                    "name": "Jason",
+                    "badge": "AI · Jason (GTA VI)",
+                    "role": "Vice City · Partner in Crime",
+                }
+            if agent_id == "claude":
+                return {
+                    "name": "Lucia",
+                    "badge": "AI · Lucia (GTA VI)",
+                    "role": "Vice City · Mastermind",
+                }
+            short = cfg.display_name.split("/")[0].strip()
+            return {
+                "name": cfg.display_name,
+                "badge": f"AI · {short} (GTA VI)",
+                "role": "Vice City · Crew Fixer",
+            }
+        short = cfg.display_name.split("/")[0].strip()
+        return {
+            "name": cfg.display_name,
+            "badge": f"AI · {short}",
+            "role": cfg.role,
+        }
+
     def get_settings(self) -> dict[str, Any]:
         return {
             "avatar_worker_url": self.avatar_bridge.url,
             "avatar_mode": self.avatar_bridge.mode,
+            "scenario": self.scenario,
             "panel_mode": self.get_panel_mode(),
             "avatars": self.get_avatar_assets(),
             "tts": {
@@ -230,6 +267,9 @@ class PanelOrchestrator:
 
         if "avatar_worker_url" in updates and updates["avatar_worker_url"] is not None:
             self.avatar_bridge.set_url(str(updates["avatar_worker_url"]))
+
+        if updates.get("scenario") in (SCENARIO_STANDARD, SCENARIO_GTA_VI):
+            self.scenario = str(updates["scenario"])
 
         tts_updates = updates.get("tts")
         if isinstance(tts_updates, dict):
@@ -309,6 +349,7 @@ class PanelOrchestrator:
                 providers=self.provider_configs,
                 avatar_worker_url=self.avatar_bridge.url,
                 tts_settings=self.tts_settings,
+                scenario=self.scenario,
                 secrets_to_persist=secrets_to_persist or None,
             )
 
@@ -330,11 +371,13 @@ class PanelOrchestrator:
         ]
         for agent_id, cfg in self.agents.items():
             pcfg = self.provider_configs[agent_id]
+            meta = self.get_effective_agent_meta(agent_id)
             participants.append(
                 {
                     "id": cfg.agent_id,
-                    "name": cfg.display_name,
-                    "role": cfg.role,
+                    "name": meta["name"],
+                    "badge": meta["badge"],
+                    "role": meta["role"],
                     "accent": cfg.accent,
                     "mode": pcfg.mode,
                     "model": pcfg.model,
@@ -349,11 +392,14 @@ class PanelOrchestrator:
             "active_speaker": self.active_speaker,
             "active_phase": self.active_phase,
             "is_busy": self.is_busy,
+            "scenario": self.scenario,
             "panel_mode": self.get_panel_mode(),
             "avatar_mode": self.avatar_bridge.mode,
             "avatar_worker_url": self.avatar_bridge.url,
             "participants": participants,
-            "caveman_rules": CAVEMAN_RULES_SUMMARY,
+            "caveman_rules": (
+                GTA_VI_RULES_SUMMARY if self.scenario == SCENARIO_GTA_VI else CAVEMAN_RULES_SUMMARY
+            ),
             "settings": self.get_settings(),
         }
 
@@ -505,9 +551,10 @@ class PanelOrchestrator:
         wait_for_speech: bool = True,
     ) -> TimelineEntry:
         agent = self.agents[agent_id]
+        meta = self.get_effective_agent_meta(agent_id)
         provider = self.providers[agent_id]
-        language = self.tts_settings.get("language", "nl")
-        system_prompt = build_agent_system_prompt(agent, language=language)
+        language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
+        system_prompt = build_agent_system_prompt(agent, language=language, scenario=self.scenario)
         turn_id = uuid.uuid4().hex[:10]
 
         # Fase 1: Denkt na (LLM bezig — nog GEEN spreek-animatie of geluidsring)
@@ -517,7 +564,7 @@ class PanelOrchestrator:
             {
                 "type": "speaker_state",
                 "speaker": agent_id,
-                "speaker_name": agent.display_name,
+                "speaker_name": meta["name"],
                 "phase": "thinking",
                 "turn_id": turn_id,
                 "is_busy": True,
@@ -553,7 +600,7 @@ class PanelOrchestrator:
             {
                 "type": "speaker_state",
                 "speaker": agent_id,
-                "speaker_name": agent.display_name,
+                "speaker_name": meta["name"],
                 "phase": "preparing",
                 "turn_id": turn_id,
                 "is_busy": True,
@@ -570,6 +617,7 @@ class PanelOrchestrator:
                     language=language,
                     configured_voices=self.tts_settings.get("voices", {}),
                     rate=self.tts_settings.get("rate", "+5%"),
+                    scenario=self.scenario,
                 )
                 audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
                 portrait_b64 = self._read_portrait_base64(agent.agent_id)
@@ -592,8 +640,8 @@ class PanelOrchestrator:
 
         entry = self._create_entry(
             speaker=agent.agent_id,
-            speaker_name=agent.display_name,
-            role=agent.role,
+            speaker_name=meta["name"],
+            role=meta["role"],
             text=response_text,
             mode=used_mode,
             model=used_model,

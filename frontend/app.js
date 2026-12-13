@@ -12,14 +12,44 @@
     openai_compatible: "Custom / Ollama",
   };
 
-  const AVATAR_PERSONA_LABELS = {
-    gemini: {
-      badge: "AI · Gemini (Jason)",
-      name: "Gemini (Jason - GTA VI)",
+  const STARTER_PRESETS = {
+    standard: {
+      badge: "Roundtable v4 · Auto-Flow actief",
+      title: "Start een natuurlijk panelgesprek",
+      desc: 'Typ en druk op <strong>Enter</strong> (of zet je <strong>Mic</strong> aan) — het panel reageert direct. Noem je <em>"Claude, ..."</em> eerst? Dan krijgt Claude direct als eerste het woord. Druk op <strong>Spatiebalk</strong> om te onderbreken.',
+      chips: [
+        {
+          label: "Monolith vs. microservices",
+          prompt: "Moeten we voor onze MVP eerst een monolith bouwen of direct microservices opzetten?",
+        },
+        {
+          label: "Claude eerst: risico van AI-agents",
+          prompt: "Claude, wat is het grootste risico als we AI-agents autonoom klantvragen laten beantwoorden?",
+        },
+        {
+          label: "Snelheid vs. betrouwbaarheid",
+          prompt: "Hoe prioriteren we snelheid versus betrouwbaarheid bij een kleine software-release?",
+        },
+      ],
     },
-    claude: {
-      badge: "AI · Claude (Lucia)",
-      name: "Claude (Lucia - GTA VI)",
+    gta_vi: {
+      badge: "GTA VI · Vice City Live Call",
+      title: "Talk live with Jason & Lucia",
+      desc: 'Hit <strong>Enter</strong> or turn on your <strong>Mic</strong> (English) to jump right in. Say <em>"Lucia, ..."</em> or <em>"Jason, ..."</em> to give them the floor first. Press <strong>Spacebar</strong> anytime to interrupt.',
+      chips: [
+        {
+          label: "Ocean Beach vault job tonight?",
+          prompt: "Alright you two, Vice City PD is swarming Ocean Beach—how do we pull off the vault job tonight?",
+        },
+        {
+          label: "Lucia first: getaway car debate",
+          prompt: "Lucia, Jason says your getaway car is way too loud for Wynwood. Settle this right now.",
+        },
+        {
+          label: "Jason first: heat on the causeway",
+          prompt: "Jason, the cops locked down the bridge—do we ditch the car or punch straight through?",
+        },
+      ],
     },
   };
 
@@ -36,6 +66,7 @@
     webcamStream: null,
     ttsMuted: false,
     autoFlow: true,
+    scenario: "standard",
 
     // Neurale TTS (edge-tts) + Web Audio API AnalyserNode lip-sync
     ttsLanguage: "nl",
@@ -81,8 +112,19 @@
   const meetingTimer = document.getElementById("meetingTimer");
   const panelModeBadge = document.getElementById("panelModeBadge");
   const avatarModeBadge = document.getElementById("avatarModeBadge");
+  const scenarioSelect = document.getElementById("scenarioSelect");
+  const modalScenarioSelect = document.getElementById("modalScenarioSelect");
+  const rulesPillLabel = document.getElementById("rulesPillLabel");
   const cavemanPill = document.getElementById("cavemanPill");
   const cavemanRulesList = document.getElementById("cavemanRulesList");
+
+  const emptyBadge = document.getElementById("emptyBadge");
+  const emptyTitle = document.getElementById("emptyTitle");
+  const emptyDesc = document.getElementById("emptyDesc");
+  const starterPromptsEl = document.getElementById("starterPrompts");
+
+  const btnTurnGeminiLabel = document.getElementById("btnTurnGeminiLabel");
+  const btnTurnClaudeLabel = document.getElementById("btnTurnClaudeLabel");
 
   const themeToggleBtn = document.getElementById("themeToggleBtn");
   const themeLabel = document.getElementById("themeLabel");
@@ -483,8 +525,10 @@
 
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(entry.text);
-    const langPrefix = state.ttsLanguage === "en" ? "en" : "nl";
-    utterance.lang = state.ttsLanguage === "en" ? "en-US" : "nl-NL";
+    const isGta = state.scenario === "gta_vi";
+    const effLang = isGta ? "en" : state.ttsLanguage;
+    const langPrefix = effLang === "en" ? "en" : "nl";
+    utterance.lang = effLang === "en" ? "en-US" : "nl-NL";
 
     const matching = state.browserVoices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
     if (matching.length > 0) {
@@ -567,6 +611,7 @@
     state.activeFetchAbort = controller;
 
     try {
+      const isGta = state.scenario === "gta_vi";
       const resp = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -574,8 +619,9 @@
         body: JSON.stringify({
           text: entry.text,
           speaker: speakerId,
-          voice: state.ttsVoices[speakerId] || null,
-          language: state.ttsLanguage,
+          voice: isGta ? null : state.ttsVoices[speakerId] || null,
+          language: isGta ? "en" : state.ttsLanguage,
+          scenario: state.scenario,
           rate: formatRateToEdgePercent(state.ttsRateFactor),
         }),
       });
@@ -701,7 +747,7 @@
     if (state.isRecognizing || !state.micModeActive || state.isBusy) return;
 
     const recognition = new SpeechRecognition();
-    recognition.lang = state.ttsLanguage === "en" ? "en-US" : "nl-NL";
+    recognition.lang = state.scenario === "gta_vi" || state.ttsLanguage === "en" ? "en-US" : "nl-NL";
     recognition.interimResults = true;
     recognition.continuous = true;
     state.recognition = recognition;
@@ -952,7 +998,49 @@
     resetBtn.disabled = !state.connected;
   }
 
+  function renderStarterPrompts(scenario) {
+    const preset = STARTER_PRESETS[scenario] || STARTER_PRESETS.standard;
+    if (emptyBadge) emptyBadge.textContent = preset.badge;
+    if (emptyTitle) emptyTitle.textContent = preset.title;
+    if (emptyDesc) emptyDesc.innerHTML = preset.desc;
+    if (starterPromptsEl) {
+      starterPromptsEl.innerHTML = "";
+      preset.chips.forEach((chip) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "starter-chip";
+        btn.textContent = chip.label;
+        btn.addEventListener("click", () => submitUserMessage(chip.prompt));
+        starterPromptsEl.appendChild(btn);
+      });
+    }
+  }
+
+  function applyScenarioUI(scenario) {
+    const resolved = scenario === "gta_vi" ? "gta_vi" : "standard";
+    state.scenario = resolved;
+    const isGta = resolved === "gta_vi";
+
+    if (scenarioSelect) {
+      scenarioSelect.value = resolved;
+      scenarioSelect.classList.toggle("is-gta", isGta);
+    }
+    if (modalScenarioSelect) {
+      modalScenarioSelect.value = resolved;
+    }
+    if (rulesPillLabel) {
+      rulesPillLabel.textContent = isGta ? "Vice City RP" : "Caveman-regels";
+    }
+    if (btnTurnGeminiLabel) btnTurnGeminiLabel.textContent = isGta ? "Jason" : "Gemini";
+    if (btnTurnClaudeLabel) btnTurnClaudeLabel.textContent = isGta ? "Lucia" : "Claude";
+    renderStarterPrompts(resolved);
+  }
+
   function updatePanelAndAvatarBadges(data) {
+    if (data.scenario) {
+      applyScenarioUI(data.scenario);
+    }
+
     panelModeBadge.classList.remove("live");
     const pm = data.panel_mode || "mock";
     if (pm === "mock") {
@@ -991,18 +1079,15 @@
           badge.classList.toggle("tag-mock", !isLive);
         }
 
-        const persona = AVATAR_PERSONA_LABELS[p.id];
-
         const aiBadge = document.getElementById(`ai-badge-${p.id}`);
         if (aiBadge) {
-          aiBadge.textContent = persona
-            ? persona.badge
-            : `AI · ${(p.name || p.id).split("/")[0].trim()}`;
+          aiBadge.textContent =
+            p.badge || `AI · ${(p.name || p.id).split("/")[0].trim()}`;
         }
 
         const nameEl = document.getElementById(`name-${p.id}`);
         if (nameEl) {
-          nameEl.textContent = persona ? persona.name : p.name || p.id;
+          nameEl.textContent = p.name || p.id;
         }
 
         const roleEl = document.getElementById(`role-${p.id}`);
@@ -1069,11 +1154,7 @@
     avatar.textContent =
       entry.speaker === "user"
         ? "JIJ"
-        : entry.speaker === "gemini"
-        ? "G"
-        : entry.speaker === "claude"
-        ? "C"
-        : (entry.speaker_name || "3").slice(0, 2).toUpperCase();
+        : (entry.speaker_name || entry.speaker || "AI").slice(0, 1).toUpperCase();
 
     const body = document.createElement("div");
     body.className = "msg-body";
@@ -1239,6 +1320,9 @@
     const s = state.settings || {};
     const providers = s.providers || {};
 
+    if (modalScenarioSelect) {
+      modalScenarioSelect.value = s.scenario || state.scenario || "standard";
+    }
     inputAvatarWorkerUrl.value = s.avatar_worker_url || "";
 
     const g = providers.gemini || {};
@@ -1321,6 +1405,7 @@
     const rateVal = Number(inputSpeechRate.value) || 1.05;
     const payload = {
       avatar_worker_url: inputAvatarWorkerUrl.value.trim(),
+      scenario: modalScenarioSelect ? modalScenarioSelect.value : state.scenario,
       tts: {
         language: selectTtsLanguage.value,
         rate: formatRateToEdgePercent(rateVal),
@@ -1573,6 +1658,16 @@
       sendPayload({ action: "request_turn", target, wait_for_speech: true });
     });
   });
+
+  if (scenarioSelect) {
+    scenarioSelect.addEventListener("change", () => {
+      const next = scenarioSelect.value;
+      applyScenarioUI(next);
+      sendPayload({ action: "set_scenario", scenario: next });
+      // Blur select zodat Spatiebalk direct weer werkt voor Barge-in
+      scenarioSelect.blur();
+    });
+  }
 
   document.querySelectorAll(".starter-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
