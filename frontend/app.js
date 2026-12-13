@@ -1157,6 +1157,18 @@
 
       // Praten terwijl Jason/Lucia spreken = onderbreken (tenzij de mic hun eigen stem oppikt).
       if (state.currentSpeechTurnId || state.isBusy) {
+        // Snelle stopwoorden: "wait", "stop", "hold on" of de naam van wie praat onderbreken meteen.
+        const speakingName = (
+          (state.participantsById[state.currentSpeakingAgent] || {}).name || ""
+        ).split(/[\s/(]/)[0].toLowerCase();
+        const quick = new RegExp(
+          `\\b(wait|stop|hold on|hang on${speakingName ? `|${speakingName}` : ""})\\b`,
+          "i"
+        );
+        if (state.voiceBargeIn && state.currentSpeechTurnId && quick.test(cleaned)) {
+          triggerBargeIn();
+          return; // de rest van je zin wordt daarna gewoon verder herkend en verstuurd
+        }
         // Eén of twee losse woorden ("Lucia") nooit als echo weggooien: wacht op meer.
         if (cleaned.split(/\s+/).filter(Boolean).length < 3) return;
         if (looksLikeAgentEcho(cleaned)) {
