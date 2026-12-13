@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Discussiepanel</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Meeting Bar (Microsoft Teams stijl) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="meeting-brand">
+          <span class="live-dot" id="connectionDot" aria-hidden="true"></span>
+          <h1 class="meeting-title">AI Discussiepanel</h1>
+        </div>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="meeting-timer" id="meetingTimer" title="Sessie-duur">00:00</span>
+        <span class="badge badge-mode" id="panelModeBadge">Simulatiemodus</span>
+      </div>
+
+      <div class="topbar-right">
+        <div class="caveman-pill" id="cavemanPill" tabindex="0" role="button" aria-expanded="false">
+          <span class="caveman-icon" aria-hidden="true">⚡</span>
+          <span>Caveman-regels actief</span>
+          <div class="caveman-popover" id="cavemanPopover" role="tooltip">
+            <div class="popover-title">Strikte panelregels</div>
+            <ul id="cavemanRulesList">
+              <li>Geen begroetingen of beleefdheidsfranje</li>
+              <li>Direct ter zake zonder opvulzinnen</li>
+              <li>Maximaal 3–4 zinnen per beurt</li>
+              <li>Reageert op de volledige gedeelde tijdlijn</li>
+            </ul>
+          </div>
+        </div>
+
+        <span class="connection-label" id="connectionLabel">Verbinden...</span>
+
+        <button type="button" class="btn-ghost" id="resetBtn" title="Wis gespreksgeschiedenis">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          <span>Nieuw gesprek</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Deelnemers-stage (Teams video-tegels) -->
+    <section class="stage" aria-label="Paneldeelnemers">
+      <!-- Deelnemer: Jij -->
+      <article class="participant-card" data-speaker="user" id="card-user">
+        <div class="card-top">
+          <span class="provider-tag tag-human">Mens</span>
+          <span class="speaking-pill">
+            <span class="equalizer" aria-hidden="true">
+              <i></i><i></i><i></i>
+            </span>
+            <span class="status-text">Gereed</span>
+          </span>
+        </div>
+
+        <div class="avatar-wrap">
+          <div class="avatar-ring"></div>
+          <div class="avatar avatar-user">JIJ</div>
+        </div>
+
+        <div class="card-footer">
+          <div class="nameplate">
+            <span class="participant-name">Jij</span>
+            <span class="participant-role">Gespreksleider</span>
+          </div>
+          <span class="mic-indicator" title="Microfoon status">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
+          </span>
+        </div>
+      </article>
+
+      <!-- Deelnemer: Gemini -->
+      <article class="participant-card" data-speaker="gemini" id="card-gemini">
+        <div class="card-top">
+          <span class="provider-tag tag-mock" id="mode-gemini">Simulatie</span>
+          <span class="speaking-pill">
+            <span class="equalizer" aria-hidden="true">
+              <i></i><i></i><i></i>
+            </span>
+            <span class="status-text">Luistert</span>
+          </span>
+        </div>
+
+        <div class="avatar-wrap">
+          <div class="avatar-ring"></div>
+          <div class="avatar avatar-gemini">G</div>
+        </div>
+
+        <div class="card-footer">
+          <div class="nameplate">
+            <span class="participant-name">Gemini</span>
+            <span class="participant-role">Analytisch &amp; Architectuur</span>
+          </div>
+          <span class="mic-indicator" title="Spreekstatus">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
+          </span>
+        </div>
+      </article>
+
+      <!-- Deelnemer: Claude -->
+      <article class="participant-card" data-speaker="claude" id="card-claude">
+        <div class="card-top">
+          <span class="provider-tag tag-mock" id="mode-claude">Simulatie</span>
+          <span class="speaking-pill">
+            <span class="equalizer" aria-hidden="true">
+              <i></i><i></i><i></i>
+            </span>
+            <span class="status-text">Luistert</span>
+          </span>
+        </div>
+
+        <div class="avatar-wrap">
+          <div class="avatar-ring"></div>
+          <div class="avatar avatar-claude">C</div>
+        </div>
+
+        <div class="card-footer">
+          <div class="nameplate">
+            <span class="participant-name">Claude</span>
+            <span class="participant-role">Kritisch &amp; Nuance</span>
+          </div>
+          <span class="mic-indicator" title="Spreekstatus">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
+          </span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Centraal Gespreksverloop -->
+    <main class="transcript-panel" aria-label="Gespreksverloop">
+      <div class="transcript-header">
+        <span class="transcript-title">Gespreksverloop</span>
+        <span class="transcript-count" id="messageCount">0 berichten</span>
+      </div>
+
+      <div class="transcript-feed" id="transcriptFeed" aria-live="polite">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-badge">Panel staat klaar</div>
+          <h2>Start een gestructureerde discussie</h2>
+          <p>
+            Stuur een stelling of vraag in en geef daarna handmatig de beurt aan
+            <strong>Gemini</strong>, <strong>Claude</strong> of een volledige
+            <strong>Ronde</strong>. Agents spreken nooit door elkaar en volgen strikte Caveman-regels.
+          </p>
+          <div class="starter-prompts">
+            <button type="button" class="starter-chip" data-prompt="Moeten we voor een nieuwe interne tool eerst een monolith bouwen of direct microservices opzetten?">
+              Monolith vs. microservices voor MVP
+            </button>
+            <button type="button" class="starter-chip" data-prompt="Wat is het grootste risico wanneer we AI-agents autonoom klantvragen laten beantwoorden?">
+              Risico van autonome AI-agents
+            </button>
+            <button type="button" class="starter-chip" data-prompt="Hoe prioriteren we snelheid versus betrouwbaarheid bij een kleine software-release?">
+              Snelheid vs. betrouwbaarheid
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="active-banner hidden" id="activeBanner">
+        <span class="equalizer active" aria-hidden="true">
+          <i></i><i></i><i></i>
+        </span>
+        <span id="activeBannerText">Agent is aan het woord...</span>
+      </div>
+    </main>
+
+    <!-- Onderste Moderator-balk (Teams control dock) -->
+    <footer class="control-dock">
+      <form class="composer-row" id="messageForm" autocomplete="off">
+        <textarea
+          id="messageInput"
+          rows="1"
+          placeholder="Stuur een stelling, vraag of vervolgopdracht als gespreksleider..."
+          aria-label="Bericht aan het panel"
+        ></textarea>
+        <button type="submit" class="btn-send" id="sendBtn">
+          <span>Verstuur</span>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m22 2-7 20-4-9-9-4Z" />
+            <path d="M22 2 11 13" />
+          </svg>
+        </button>
+      </form>
+
+      <div class="turn-controls-row">
+        <div class="turn-controls-group">
+          <span class="turn-label">Beurt geven aan:</span>
+
+          <button type="button" class="btn-turn btn-turn-gemini" id="btnTurnGemini" data-target="gemini">
+            <span class="dot dot-gemini"></span>
+            <span>Gemini</span>
+          </button>
+
+          <button type="button" class="btn-turn btn-turn-claude" id="btnTurnClaude" data-target="claude">
+            <span class="dot dot-claude"></span>
+            <span>Claude</span>
+          </button>
+
+          <button type="button" class="btn-turn btn-turn-round" id="btnTurnRound" data-target="round">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m17 2 4 4-4 4" />
+              <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+              <path d="m7 22-4-4 4-4" />
+              <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+            </svg>
+            <span>Ronde (beiden na elkaar)</span>
+          </button>
+        </div>
+
+        <span class="shortcut-hint">Enter = verstuur · Shift+Enter = nieuwe regel</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Toast meldingen -->
+  <div class="toast-container" id="toastContainer" aria-live="assertive"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
