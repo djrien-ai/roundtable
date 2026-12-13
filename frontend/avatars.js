@@ -23,6 +23,156 @@
     custom: "#10b981",
   };
 
+
+  // ---------------------------------------------------------------------------
+  // Viseme-engine: echte mond- en oogbeelden (visemes/<naam>/atlas) worden live
+  // gekozen op basis van de klank van de stem en over het portret getekend.
+  // ---------------------------------------------------------------------------
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+  class VisemeFace {
+    constructor(tile) {
+      this.tile = tile;
+      this.ready = false;
+      this.url = "";
+      this.canvas = null;
+      this.ctx = null;
+      this.manifest = null;
+      this.baseImg = null;
+      this.frames = {};
+      this.mouth = null;
+      this.prevMouth = null;
+      this.mouthChangedAt = 0;
+      this.eyes = null;
+      this.blinkStart = 0;
+      this.nextBlinkAt = performance.now() + 1500 + Math.random() * 2500;
+      this.browUntil = 0;
+      this.lastBrowAt = 0;
+      this.dirty = true;
+    }
+
+    async load(url) {
+      if (!url || url === this.url) return;
+      this.url = url;
+      this.ready = false;
+      const base = url.substring(0, url.lastIndexOf("/") + 1);
+      const manifest = await (await fetch(url)).json();
+      const loadImg = (src) =>
+        new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = base + src;
+        });
+      const [baseImg, ...frameImgs] = await Promise.all([
+        loadImg(manifest.base),
+        ...Object.values(manifest.frames).map((f) => loadImg(f.src)),
+      ]);
+      this.manifest = manifest;
+      this.baseImg = baseImg;
+      this.frames = {};
+      Object.keys(manifest.frames).forEach((name, i) => {
+        this.frames[name] = { img: frameImgs[i], zone: manifest.zones[manifest.frames[name].zone] };
+      });
+      if (!this.canvas) {
+        this.canvas = document.createElement("canvas");
+        this.canvas.className = "viseme-canvas avatar-alive";
+        const media = this.tile.portraitEl ? this.tile.portraitEl.parentElement : null;
+        if (media) media.insertBefore(this.canvas, this.tile.portraitEl.nextSibling);
+        this.ctx = this.canvas.getContext("2d");
+      }
+      this.canvas.width = manifest.width;
+      this.canvas.height = manifest.height;
+      this.ready = true;
+      this.dirty = true;
+      if (this.tile.portraitEl) this.tile.portraitEl.style.visibility = "hidden";
+    }
+
+    chooseMouth(f, now) {
+      // f: { level 0..1, low, mid, high } (gemiddelde energie per frequentieband, 0..1)
+      if (f.level < 0.06) {
+        // Korte stilte na een open mond: heel even de lippen op elkaar (zoals bij m/b/p).
+        if (this.mouth && this.mouth !== "02_mbp" && now - this.mouthChangedAt < 400 && Math.random() < 0.25) {
+          return "02_mbp";
+        }
+        return null;
+      }
+      // Automatische volumeregeling: openheid relatief t.o.v. de recente piek van deze stem.
+      this.peak = Math.max(f.level, (this.peak || 0.3) * 0.996);
+      const open = Math.min(1, Math.max(0, (f.level / Math.max(this.peak, 0.15) - 0.2) / 0.75));
+      const total = f.low + f.mid + f.high + 1e-6;
+      const lo = f.low / total;
+      const mi = f.mid / total;
+      const hi = f.high / total;
+      if (hi > 0.36 && open < 0.5) return pick(["12_s", "12_s", "03_fv", "04_th"]);
+      if (lo > 0.58 && mi < 0.28) return open > 0.55 ? "10_oh" : "11_oo";
+      if (mi > 0.4) return open > 0.6 ? "09_eh" : "08_ee";
+      if (open > 0.88) return pick(["06_aa", "06_aa", "09_eh"]);
+      if (open > 0.6) return pick(["07_ah", "09_eh", "06_aa", "10_oh"]);
+      if (open > 0.3) return pick(["07_ah", "13_r", "05_l", "08_ee"]);
+      return pick(["12_s", "05_l", "02_mbp", "07_ah"]);
+    }
+
+    update(now, playing, features) {
+      if (!this.ready) return;
+      // Mond: nieuwe stand hooguit elke ~75 ms (12-13 per seconde, zoals echte lipsync-animatie).
+      if (now - this.mouthChangedAt > 75) {
+        const target = playing ? this.chooseMouth(features, now) : null;
+        if (target !== this.mouth) {
+          this.prevMouth = this.mouth;
+          this.mouth = target;
+          this.mouthChangedAt = now;
+          this.dirty = true;
+        }
+      }
+      // Knipperen: half -> dicht -> half -> open, op een natuurlijk willekeurig ritme.
+      let eyes = null;
+      if (now >= this.nextBlinkAt) {
+        if (!this.blinkStart) this.blinkStart = now;
+        const t = now - this.blinkStart;
+        if (t < 45) eyes = "14_eyes_half";
+        else if (t < 135) eyes = "15_eyes_closed";
+        else if (t < 185) eyes = "14_eyes_half";
+        else {
+          this.blinkStart = 0;
+          this.nextBlinkAt = now + (Math.random() < 0.15 ? 250 : 2200 + Math.random() * 4200);
+        }
+      } else if (playing && features.level > 0.62 && now - this.lastBrowAt > 4500 && Math.random() < 0.04) {
+        this.browUntil = now + 420;
+        this.lastBrowAt = now;
+      }
+      if (!eyes && now < this.browUntil) eyes = "16_brows_up";
+      if (eyes !== this.eyes) {
+        this.eyes = eyes;
+        this.dirty = true;
+      }
+      const blending = now - this.mouthChangedAt < 45;
+      if (this.dirty || blending) this.render(now, blending);
+    }
+
+    drawFrame(name, alpha = 1) {
+      const fr = name && this.frames[name];
+      if (!fr) return;
+      this.ctx.globalAlpha = alpha;
+      this.ctx.drawImage(fr.img, fr.zone.x, fr.zone.y);
+      this.ctx.globalAlpha = 1;
+    }
+
+    render(now, blending) {
+      const ctx = this.ctx;
+      ctx.drawImage(this.baseImg, 0, 0);
+      if (blending && this.prevMouth !== this.mouth) {
+        const p = Math.min(1, (now - this.mouthChangedAt) / 45);
+        this.drawFrame(this.prevMouth, 1 - p);
+        this.drawFrame(this.mouth, p);
+      } else {
+        this.drawFrame(this.mouth);
+      }
+      this.drawFrame(this.eyes);
+      this.dirty = false;
+    }
+  }
+
   class TileVisualizer {
     constructor(speakerId) {
       this.speakerId = speakerId;
@@ -44,6 +194,19 @@
       this.smoothedLevel = 0;
       this.videoActive = false;
       this.phaseOffset = Math.random() * Math.PI * 2;
+      this.features = { level: 0, low: 0, mid: 0, high: 0 };
+      this.face = new VisemeFace(this);
+    }
+
+    setVisemeUrl(url) {
+      if (!url) return;
+      this.face.load(url).catch(() => {
+        this.face.ready = false;
+      });
+    }
+
+    setAudioFeatures(features) {
+      if (features) this.features = features;
     }
 
     setPortraitUrl(url) {
@@ -119,6 +282,10 @@
           this.portraitEl.style.scale = "";
           this.portraitEl.style.translate = "";
         }
+        if (this.face.canvas) {
+          this.face.canvas.style.scale = "";
+          this.face.canvas.style.translate = "";
+        }
         this.clearCanvas();
       }
     }
@@ -179,6 +346,11 @@
     }
 
     animatePortrait(level) {
+      if (this.face.ready && this.face.canvas) {
+        this.face.canvas.style.scale = String(1 + level * 0.01);
+        this.face.canvas.style.translate = `0 ${(-level * 2.5).toFixed(2)}px`;
+        return;
+      }
       if (!this.portraitEl || this.currentTalkUrl) return;
       // Subtiele hoofdbeweging op de stem wanneer er (nog) geen praat-loop is.
       this.portraitEl.style.scale = String(1 + level * 0.014);
@@ -186,8 +358,17 @@
     }
 
     draw(now) {
-      const hasTalkLoop = this.updateTalkGate(now);
+      if (this.face.ready) {
+        this.face.update(now, this.isPlaying && !this.videoActive, this.features);
+      }
+      const hasTalkLoop = !this.face.ready && this.updateTalkGate(now);
       if (!this.ctx || !this.canvas) return;
+      if (this.face.ready && this.isPlaying && !this.videoActive) {
+        // Geen balkjes over het gezicht: alleen het gezicht beweegt subtiel mee.
+        this.smoothedLevel += (this.audioLevel - this.smoothedLevel) * 0.36;
+        this.animatePortrait(this.smoothedLevel);
+        return;
+      }
       if (!this.isPlaying || this.videoActive || hasTalkLoop) {
         if (this.smoothedLevel > 0.005) {
           this.smoothedLevel = 0;
@@ -255,6 +436,7 @@
       this._rafId = null;
       this._loop = this._loop.bind(this);
       this.start();
+      window.__roundtableAvatars = this; // handig voor debuggen in de console
     }
 
     start() {
@@ -281,6 +463,21 @@
     updateTalkVideo(speakerId, url) {
       const tile = this.tiles[speakerId];
       if (tile) tile.setTalkVideoUrl(url);
+    }
+
+    updateVisemes(speakerId, url) {
+      const tile = this.tiles[speakerId];
+      if (tile) tile.setVisemeUrl(url);
+    }
+
+    hasVisemes(speakerId) {
+      const tile = this.tiles[speakerId];
+      return Boolean(tile && tile.face.ready);
+    }
+
+    setAudioFeatures(speakerId, features) {
+      const tile = this.tiles[speakerId];
+      if (tile) tile.setAudioFeatures(features);
     }
 
     setPlaying(speakerId, isPlaying) {

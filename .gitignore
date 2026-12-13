@@ -27,3 +27,6 @@ Thumbs.db
 # Lokale modelbestanden (Kokoro) & Director Mode cache
 models/
 director_cache/
+
+# Viseme-bronbeelden (groot); de atlas in visemes/*/atlas/ wordt wel gecommit
+frontend/assets/avatars/visemes/*/*.png

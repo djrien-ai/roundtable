@@ -69,7 +69,22 @@ Open het notebook in Colab via <https://colab.research.google.com/github/djrien-
 
 De stemmen zijn bewust **geïnspireerd op** de personages en geen klonen van echte stemacteurs.
 
-## Levende avatars (video-loops, optioneel)
+## Levende gezichten: viseme-engine (standaard)
+
+Per personage 16 beelden van exact hetzelfde portret, waarin alleen de mond of de ogen anders staan (`frontend/assets/avatars/visemes/<jason|lucia>/01_rest.png … 16_brows_up.png`): 13 mondstanden (m/b/p, f/v, th, l, aa, uh, ee, eh, oh, oo, s, r) plus half dicht, dicht en opgetrokken wenkbrauwen.
+
+```bash
+.venv/bin/python tools/build_viseme_atlas.py
+```
+
+Dit knipt automatisch alleen de mond- en oogzone uit (met een zachte rand) en schrijft een lichte atlas (`atlas/manifest.json`, ±300 KB per personage). In de browser:
+- **mond:** ~12 keer per seconde wordt een mondstand gekozen op basis van de echte stem: luidheid met automatische volumeregeling, plus de verhouding tussen lage, middelste en hoge frequenties (rond/open/breed/sisklank). Tussen twee standen zit een korte overvloeiing;
+- **ogen:** knipperen met echte gesloten ogen op een natuurlijk willekeurig ritme, af en toe een dubbele knipper, en bij nadruk soms opgetrokken wenkbrauwen;
+- **hoofd:** ademende beweging en lichte beweging op de stem.
+
+Werkt in Live Mode en in Director Mode, zonder vertraging en volledig lokaal. Zijn er viseme-beelden, dan hebben die voorrang op video-loops.
+
+## Levende avatars met video-loops (alternatief)
 
 Per personage twee korte video's, gemaakt vanuit het portret, bijvoorbeeld met **Veo in de Gemini-app** of Flow (Google AI Ultra/Pro):
 

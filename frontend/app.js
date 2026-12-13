@@ -509,6 +509,15 @@
     stopVisualizerLoop();
     const analyser = !synthetic ? analyserOverride || state.analyserNode : null;
     const buf = analyser ? new Uint8Array(analyser.fftSize) : null;
+    const freq = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
+    const binHz = analyser ? analyser.context.sampleRate / analyser.fftSize : 0;
+    const band = (fromHz, toHz) => {
+      const a = Math.max(1, Math.floor(fromHz / binHz));
+      const b = Math.min(freq.length - 1, Math.ceil(toHz / binHz));
+      let sum = 0;
+      for (let i = a; i <= b; i++) sum += freq[i];
+      return sum / ((b - a + 1) * 255);
+    };
 
     const tick = (now) => {
       if (state.currentSpeechTurnId !== turnId) {
@@ -524,9 +533,22 @@
           sumSq += norm * norm;
         }
         level = Math.min(1, Math.sqrt(sumSq / buf.length) * 4.5);
+        analyser.getByteFrequencyData(freq);
+        avatarStage.setAudioFeatures(speakerId, {
+          level,
+          low: band(150, 900),
+          mid: band(900, 2600),
+          high: band(2600, 7500),
+        });
       } else {
         const t = now * 0.001;
         level = 0.25 + 0.55 * Math.abs(Math.sin(t * 9.5) * Math.cos(t * 4.3));
+        avatarStage.setAudioFeatures(speakerId, {
+          level,
+          low: 0.3 + 0.2 * Math.sin(t * 3.1),
+          mid: 0.3 + 0.2 * Math.cos(t * 4.7),
+          high: 0.15,
+        });
       }
       avatarStage.setAudioLevel(speakerId, level);
       state.lipSyncRaf = requestAnimationFrame(tick);
@@ -1421,7 +1443,14 @@
 
         if (p.id !== "user") {
           avatarStage.updateIdleVideo(p.id, p.idle_video_url || "");
-          avatarStage.updateTalkVideo(p.id, p.talk_video_url || "");
+          // Viseme-beelden hebben voorrang: dan geen idle/talk-loops over het gezicht.
+          if (p.viseme_url) {
+            avatarStage.updateVisemes(p.id, p.viseme_url);
+            avatarStage.updateIdleVideo(p.id, "");
+            avatarStage.updateTalkVideo(p.id, "");
+          } else {
+            avatarStage.updateTalkVideo(p.id, p.talk_video_url || "");
+          }
         }
 
         if (p.id === "custom") {
@@ -2364,8 +2393,38 @@
     }
   }
 
+  // Eén MediaElementSource per <video> (mag maar één keer aangemaakt worden).
+  const mediaAnalysers = new WeakMap();
+  function mediaAnalyserFor(el) {
+    if (mediaAnalysers.has(el)) {
+      const entry = mediaAnalysers.get(el);
+      entry.gain.gain.value = state.ttsMuted ? 0 : 1;
+      return entry.analyser;
+    }
+    const ctx = ensureAudioGraph();
+    if (!ctx) return null;
+    try {
+      const source = ctx.createMediaElementSource(el);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.5;
+      const gain = ctx.createGain();
+      gain.gain.value = state.ttsMuted ? 0 : 1;
+      source.connect(analyser);
+      analyser.connect(gain);
+      gain.connect(ctx.destination);
+      mediaAnalysers.set(el, { analyser, gain });
+      return analyser;
+    } catch {
+      return null;
+    }
+  }
+
   function stopDirectorClip() {
     if (director.currentSpeaker) {
+      avatarStage.setPlaying(director.currentSpeaker, false);
+      stopVisualizerLoop();
+      state.currentSpeechTurnId = null;
       const v = avatarStage.getVideoElement(director.currentSpeaker);
       if (v) {
         v.onended = null;
@@ -2416,14 +2475,31 @@
     if (!videoEl) return;
     director.playing = true;
     director.currentSpeaker = line.speaker;
-    videoEl.muted = state.ttsMuted;
+    // Echte lip-sync-clip (Colab): video tonen. Anders: alleen de stem afspelen en het gezicht
+    // met de viseme-beelden laten meebewegen op die stem.
+    const useVisemes = line.kind !== "lipsync" && avatarStage.hasVisemes(line.speaker);
+    const clipTurnId = `director-${line.index}-${Date.now()}`;
+    const analyser = useVisemes ? mediaAnalyserFor(videoEl) : null;
+    videoEl.muted = useVisemes ? false : state.ttsMuted;
     videoEl.src = src;
     videoEl.onplaying = () => {
-      avatarStage.setVideoMode(line.speaker, true);
+      if (useVisemes && analyser) {
+        state.currentSpeechTurnId = clipTurnId;
+        state.currentSpeakingAgent = line.speaker;
+        startAnalyserVisualizer(line.speaker, clipTurnId, false, analyser);
+      } else {
+        avatarStage.setVideoMode(line.speaker, true);
+      }
       setTilePhase(line.speaker, "speaking", speakerLabel(line.speaker));
       updateTileCaption(line.speaker, line.text);
     };
     videoEl.onended = () => {
+      if (state.currentSpeechTurnId === clipTurnId) {
+        state.currentSpeechTurnId = null;
+        state.currentSpeakingAgent = null;
+        stopVisualizerLoop();
+      }
+      avatarStage.setPlaying(line.speaker, false);
       avatarStage.stopVideo(line.speaker);
       setTilePhase(line.speaker, "idle");
       director.currentSpeaker = null;

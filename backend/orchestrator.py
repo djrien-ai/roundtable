@@ -58,6 +58,7 @@ from backend.tts import DEFAULT_VOICES, NeuralTTSService, normalize_edge_rate
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 AVATARS_DIR = BASE_DIR / "frontend" / "assets" / "avatars"
+VISEME_FOLDERS = {"gemini": "jason", "claude": "lucia"}
 
 
 VOICE_ENGINES = ("live", "kokoro", "gemini", "edge")
@@ -230,7 +231,17 @@ class PanelOrchestrator:
                 loop_path = AVATARS_DIR / f"{agent_id}_{kind}.mp4"
                 if loop_path.exists():
                     loops[kind] = f"/static/assets/avatars/{loop_path.name}?v={int(loop_path.stat().st_mtime)}"
+            viseme_url = ""
+            for folder in (VISEME_FOLDERS.get(agent_id, agent_id), agent_id):
+                manifest = AVATARS_DIR / "visemes" / folder / "atlas" / "manifest.json"
+                if manifest.exists():
+                    viseme_url = (
+                        f"/static/assets/avatars/visemes/{folder}/atlas/manifest.json"
+                        f"?v={int(manifest.stat().st_mtime)}"
+                    )
+                    break
             assets[agent_id] = {
+                "viseme_url": viseme_url,
                 "url": f"/static/assets/avatars/{agent_id}.jpg?v={version}" if exists else "",
                 "exists": exists,
                 "size_bytes": jpg_path.stat().st_size if exists else 0,
@@ -511,6 +522,7 @@ class PanelOrchestrator:
                     "avatar_url": avatar_assets.get(agent_id, {}).get("url", ""),
                     "idle_video_url": idle_urls.get(agent_id, ""),
                     "talk_video_url": talk_urls.get(agent_id, ""),
+                    "viseme_url": avatar_assets.get(agent_id, {}).get("viseme_url", ""),
                 }
             )
 
