@@ -354,6 +354,7 @@ async def panel_websocket(websocket: WebSocket) -> None:
                 orchestrator.confirm_speech_done(str(turn_id) if turn_id else None)
             elif action == "interrupt":
                 await _handle_interrupt()
+                orchestrator.apply_interruption(payload.get("speaker"), str(payload.get("heard_text") or ""))
             elif action == "set_scenario":
                 new_scenario = str(payload.get("scenario", "")).strip()
                 if new_scenario in ("standard", "gta_vi"):

@@ -45,6 +45,7 @@ from backend.models import (
     enforce_caveman_limits,
     build_turn_prompt,
     format_timeline_for_llm,
+    INTERRUPTED_MARK,
 )
 from backend.providers.base import BaseLLMProvider
 from backend.providers.cli_provider import CLIProvider, resolve_cli_binary
@@ -658,6 +659,35 @@ class PanelOrchestrator:
             mode=mode,
             model=model,
         )
+
+    def apply_interruption(self, speaker: str | None, heard_text: str) -> None:
+        """Barge-in: bewaar alleen wat er echt hoorbaar gezegd werd, met een markering.
+
+        Gemini Live maakt tekst en stem sneller dan realtime, dus zonder dit denkt het model
+        dat het zijn hele antwoord al gezegd heeft en gaat het daarna gewoon verder.
+        """
+        if not speaker or speaker not in self.agents:
+            return
+        heard = re.sub(r"\s+", " ", heard_text or "").strip()
+        marked = f"{heard} ... {INTERRUPTED_MARK}" if heard else INTERRUPTED_MARK
+        last_user = max((i for i, e in enumerate(self.timeline) if e.speaker == "user"), default=-1)
+        for entry in reversed(self.timeline[last_user + 1 :]):
+            if entry.speaker == speaker:
+                if INTERRUPTED_MARK not in entry.text:
+                    entry.text = marked
+                return
+        if heard:
+            meta = self.get_effective_agent_meta(speaker)
+            self.timeline.append(
+                self._create_entry(
+                    speaker=speaker,
+                    speaker_name=meta["name"],
+                    role=meta.get("role", ""),
+                    text=marked,
+                    mode="live",
+                    model="",
+                )
+            )
 
     def add_user_message(self, text: str) -> TimelineEntry:
         cleaned = text.strip()

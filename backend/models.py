@@ -230,6 +230,9 @@ def _speaker_label(entry: TimelineEntry, english: bool) -> str:
     return entry.speaker_name
 
 
+INTERRUPTED_MARK = "[cut off by the contact]"
+
+
 def build_turn_prompt(agent: AgentConfig, timeline: list[TimelineEntry]) -> str:
     """Beurtinstructie voor élke provider: beantwoord eerst de (menselijke) host.
 
@@ -251,8 +254,17 @@ def build_turn_prompt(agent: AgentConfig, timeline: list[TimelineEntry]) -> str:
             "Jason and Lucia. Everything below is the shared call transcript.",
             f"TRANSCRIPT:\n{transcript}",
         ]
+        cut_off = sorted(
+            {e.speaker_name for e in timeline[max(0, last_host_idx - 3) : last_host_idx] if INTERRUPTED_MARK in e.text}
+        ) if last_host_idx >= 0 else []
         if host_text:
             parts.append(f'THE CONTACT\'S LATEST MESSAGE (answer THIS): "{host_text}"')
+            if cut_off:
+                parts.append(
+                    f"The contact just INTERRUPTED {' and '.join(cut_off)} mid-sentence to say this. "
+                    "Do NOT finish or repeat the cut-off point. Listen: respond to what the contact just said, "
+                    "right away (a quick \"Yeah?\" / \"Go on\" is fine if they were only getting your attention)."
+                )
             if already:
                 parts.append(
                     f"{' and '.join(already)} already replied after the contact. Do NOT just react to them: "

@@ -803,7 +803,20 @@
     chain: Promise.resolve(),
     startTimer: null,
     endWatchdog: null,
+    segments: [], // { start, dur } in AudioContext-tijd: om te weten hoeveel er echt gespeeld is
+    receivedSeconds: 0,
   };
+
+  // Hoeveel seconden van de huidige stroom zijn er al hoorbaar afgespeeld?
+  function streamPlayedSeconds() {
+    const ctx = state.audioCtx;
+    if (!ctx) return 0;
+    let played = 0;
+    for (const seg of streamPlayback.segments) {
+      played += Math.min(seg.dur, Math.max(0, ctx.currentTime - seg.start));
+    }
+    return played;
+  }
 
   function ensureStreamGraph() {
     const ctx = ensureAudioGraph();
@@ -841,6 +854,8 @@
     streamPlayback.chain = Promise.resolve();
     streamPlayback.startTimer = null;
     streamPlayback.endWatchdog = null;
+    streamPlayback.segments = [];
+    streamPlayback.receivedSeconds = 0;
   }
 
   function base64ToBytes(b64) {
@@ -881,6 +896,8 @@
     src.start(startAt);
     streamPlayback.sources.add(src);
     streamPlayback.nextTime = startAt + buffer.duration;
+    streamPlayback.segments.push({ start: startAt, dur: buffer.duration });
+    if (!buffer.__counted) streamPlayback.receivedSeconds += buffer.duration;
 
     if (!streamPlayback.started) {
       streamPlayback.started = true;
@@ -910,6 +927,8 @@
       const buffer = ctx.createBuffer(1, samples.length, rate);
       const channel = buffer.getChannelData(0);
       for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+      streamPlayback.receivedSeconds += buffer.duration;
+      buffer.__counted = true;
       streamPlayback.chain = streamPlayback.chain.then(() => scheduleStreamBuffer(turnId, buffer));
     } else {
       streamPlayback.chain = streamPlayback.chain.then(() =>
@@ -1041,6 +1060,7 @@
     const spoken = state.sttAccumulatedText.trim();
     state.sttAccumulatedText = "";
     state.sttLastText = "";
+    state.sttDropWords = 0;
     if (!spoken) return;
 
     // Volgende uiting begint na de resultaten die we nu verstuurd hebben.
@@ -1111,18 +1131,35 @@
           combined += `${alt.transcript} `;
         }
       }
-      const cleaned = combined.replace(/\s+/g, " ").trim();
+      let cleaned = combined.replace(/\s+/g, " ").trim();
+      // Na een onderbreking: de echo van hun stem vooraan in dezelfde uiting weglaten.
+      if (state.sttDropWords) cleaned = cleaned.split(" ").slice(state.sttDropWords).join(" ");
       if (!cleaned) return;
 
       // Praten terwijl Jason/Lucia spreken = onderbreken (tenzij de mic hun eigen stem oppikt).
       if (state.currentSpeechTurnId || state.isBusy) {
         if (looksLikeAgentEcho(cleaned)) {
           state.sttResultOffset = event.results.length;
+          state.sttDropWords = 0;
           return;
         }
         const words = cleaned.split(/\s+/).filter(Boolean);
         if (!state.voiceBargeIn || words.length < 2) return;
+        // Alleen de uiting waarin jij begon te praten telt; woorden die vooraan uit hun
+        // ondertitel komen (echo via je speakers) vallen weg.
+        const lastIdx = event.results.length - 1;
+        const lastText = ((event.results[lastIdx][0] || {}).transcript || "").replace(/\s+/g, " ").trim();
+        const echoWords = new Set(
+          String(subtitle.text || "").toLowerCase().replace(/[^a-z0-9'\s]/g, " ").split(/\s+/).filter(Boolean)
+        );
+        const lastWords = lastText.split(" ").filter(Boolean);
+        let drop = 0;
+        while (drop < lastWords.length - 1 && echoWords.has(lastWords[drop].toLowerCase().replace(/[^a-z0-9']/g, ""))) drop++;
+        state.sttResultOffset = lastIdx;
+        state.sttDropWords = drop;
+        cleaned = lastWords.slice(drop).join(" ");
         triggerBargeIn();
+        if (!cleaned) return;
       }
 
       avatarStage.noteUserSpeech();
@@ -1201,8 +1238,11 @@
   // je speakers terug in de microfoon en mogen geen onderbreking veroorzaken.
   function looksLikeAgentEcho(text) {
     const speaker = state.currentSpeakingAgent || state.activeSpeaker;
+    // Volledige tekst van de huidige beurt (de tegel toont maar 2 lijnen tegelijk).
     const captionEl = speaker ? tileCaptions[speaker] : null;
-    const caption = captionEl ? captionEl.textContent.toLowerCase() : "";
+    const caption = (
+      subtitle.speaker === speaker && subtitle.text ? subtitle.text : captionEl ? captionEl.textContent : ""
+    ).toLowerCase();
     const words = (text.toLowerCase().match(/[a-z']+/g) || []).filter((w) => w.length > 2);
     if (!caption || words.length === 0) return false;
     const hits = words.filter((w) => caption.includes(w)).length;
@@ -1236,11 +1276,13 @@
   // =========================================================================
   function triggerBargeIn() {
     if (!state.isBusy && !state.currentSpeechTurnId) return;
+    const speaker = state.currentSpeakingAgent || subtitle.speaker || null;
+    const heard = subtitleHeardText();
     stopAllMedia();
     state.isBusy = false;
     setAllTilesIdle();
     syncControls();
-    sendPayload({ action: "interrupt" });
+    sendPayload({ action: "interrupt", speaker, heard_text: heard });
   }
 
   btnInterrupt.addEventListener("click", triggerBargeIn);
@@ -1276,7 +1318,7 @@
       const statusText = card.querySelector(".status-text");
       if (statusText) statusText.textContent = id === "user" ? statusLabel("ready") : statusLabel("listening");
     });
-    Object.values(tileCaptions).forEach((el) => el && el.classList.add("hidden"));
+    hideSubtitle();
     activeBanner.classList.add("hidden");
   }
 
@@ -1403,16 +1445,143 @@
     }
   }
 
-  function updateTileCaption(speakerId, text) {
-    Object.entries(tileCaptions).forEach(([id, el]) => {
-      if (!el) return;
-      if (id === speakerId && text) {
-        el.textContent = text;
-        el.classList.remove("hidden");
-      } else if (id !== speakerId) {
-        el.classList.add("hidden");
+  // ---------------------------------------------------------------------------
+  // TV-ondertiteling: max. 2 lijnen onderaan de tegel, die verspringen op het ritme
+  // van de stem. Bij Gemini Live komt de tekst sneller binnen dan de audio speelt;
+  // we tonen daarom alleen wat er (ongeveer) al hoorbaar gezegd is.
+  // ---------------------------------------------------------------------------
+  const SUB_CPS = 15; // tekens per seconde als we de audio niet kunnen volgen
+  const subtitle = {
+    speaker: null,
+    mode: "clock", // "audio" (volgt de stroom), "clock" (op tijd), "tail" (jouw eigen zin)
+    turnId: null,
+    text: "",
+    map: [[0, 0]], // [ontvangen audio-seconden, ontvangen tekens]
+    startedAt: 0,
+    updatedAt: 0,
+    endedAt: 0,
+    shown: "",
+    timer: null,
+  };
+
+  function subtitleCapacity(el) {
+    const tile = el.closest(".video-tile");
+    const width = (tile ? tile.clientWidth : 480) * 0.86;
+    const fs = parseFloat(getComputedStyle(el).fontSize) || 14;
+    return Math.max(36, Math.floor(width / (fs * 0.52)) * 2 - 4);
+  }
+
+  function paginate(text, cap) {
+    const pages = [];
+    let cur = "";
+    let end = 0;
+    const words = text.split(/\s+/).filter(Boolean);
+    words.forEach((w) => {
+      const next = cur ? `${cur} ${w}` : w;
+      // Nieuwe pagina als het vol is, of na een zinseinde als de pagina al goed gevuld is.
+      if (cur && (next.length > cap || (/[.!?]["']?$/.test(cur) && cur.length > cap * 0.55))) {
+        pages.push({ text: cur, end });
+        cur = w;
+      } else {
+        cur = next;
       }
+      end += w.length + 1;
     });
+    if (cur) pages.push({ text: cur, end });
+    return pages;
+  }
+
+  function subtitleRevealed(now) {
+    if (subtitle.mode === "tail") return subtitle.text.length;
+    if (subtitle.mode === "audio" && streamPlayback.turnId === subtitle.turnId) {
+      const played = streamPlayedSeconds();
+      const map = subtitle.map;
+      for (let i = 1; i < map.length; i++) {
+        if (played <= map[i][0]) {
+          const [a0, c0] = map[i - 1];
+          const [a1, c1] = map[i];
+          return c0 + ((c1 - c0) * (played - a0)) / Math.max(0.001, a1 - a0);
+        }
+      }
+      // Tekst loopt achter op de audio: houd het bij met het normale spreektempo.
+      const [aLast, cLast] = map[map.length - 1];
+      return cLast + (played - aLast) * SUB_CPS;
+    }
+    if (subtitle.mode === "audio") return subtitle.text.length; // stroom is afgelopen
+    return ((now - subtitle.startedAt) / 1000) * SUB_CPS;
+  }
+
+  // Wat heeft de huidige spreker al hoorbaar gezegd? (voor onderbreken)
+  function subtitleHeardText() {
+    if (!subtitle.speaker || subtitle.speaker === "user") return "";
+    const n = Math.min(subtitle.text.length, Math.round(subtitleRevealed(performance.now())));
+    const cut = subtitle.text.slice(0, n);
+    return n < subtitle.text.length ? cut.replace(/\s+\S*$/, "") : cut;
+  }
+
+  function hideSubtitle() {
+    if (subtitle.timer) clearInterval(subtitle.timer);
+    subtitle.timer = null;
+    subtitle.speaker = null;
+    subtitle.shown = "";
+    Object.values(tileCaptions).forEach((el) => el && el.classList.add("hidden"));
+  }
+
+  function renderSubtitle() {
+    const el = subtitle.speaker ? tileCaptions[subtitle.speaker] : null;
+    if (!el) return hideSubtitle();
+    const now = performance.now();
+    const revealed = Math.min(subtitle.text.length, subtitleRevealed(now));
+    const done = revealed >= subtitle.text.length - 1;
+    if (done && !subtitle.endedAt) subtitle.endedAt = now;
+    const linger = subtitle.mode === "tail" ? 3200 : 1400;
+    if (subtitle.endedAt && now - Math.max(subtitle.endedAt, subtitle.updatedAt) > linger) return hideSubtitle();
+    if (!done) subtitle.endedAt = 0;
+
+    const pages = paginate(subtitle.text, subtitleCapacity(el));
+    if (!pages.length || revealed <= 0) {
+      el.classList.add("hidden");
+      return;
+    }
+    const page = subtitle.mode === "tail" ? pages[pages.length - 1] : pages.find((p) => p.end >= revealed) || pages[pages.length - 1];
+    if (page.text !== subtitle.shown) {
+      subtitle.shown = page.text;
+      el.textContent = page.text;
+    }
+    el.classList.remove("hidden");
+  }
+
+  function updateTileCaption(speakerId, text) {
+    if (!speakerId || !text) return;
+    const clean = String(text).replace(/\s+/g, " ").trim();
+    const followsStream = speakerId !== "user" && streamPlayback.turnId && streamPlayback.speaker === speakerId;
+    const mode = speakerId === "user" ? "tail" : followsStream ? "audio" : "clock";
+    const turnId = followsStream ? streamPlayback.turnId : null;
+    const sameTrack =
+      subtitle.speaker === speakerId &&
+      subtitle.mode === mode &&
+      subtitle.turnId === turnId &&
+      (mode !== "clock" || clean.startsWith(subtitle.text.slice(0, 20)));
+    if (!sameTrack) {
+      Object.entries(tileCaptions).forEach(([id, el]) => el && id !== speakerId && el.classList.add("hidden"));
+      subtitle.speaker = speakerId;
+      subtitle.mode = mode;
+      subtitle.turnId = turnId;
+      subtitle.map = [[0, 0]];
+      subtitle.startedAt = performance.now();
+      subtitle.endedAt = 0;
+      subtitle.shown = "";
+    }
+    subtitle.text = clean;
+    subtitle.updatedAt = performance.now();
+    if (mode === "audio") {
+      const last = subtitle.map[subtitle.map.length - 1];
+      const point = [streamPlayback.receivedSeconds, clean.length];
+      if (point[0] > last[0] && point[1] >= last[1]) subtitle.map.push(point);
+      else if (point[0] === last[0]) last[1] = Math.max(last[1], point[1]);
+    }
+    if (!subtitle.timer) subtitle.timer = setInterval(renderSubtitle, 90);
+    renderSubtitle();
   }
 
   function pulseUserSpeaking(durationMs = 950) {
