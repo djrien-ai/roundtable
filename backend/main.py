@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
@@ -353,6 +354,7 @@ async def panel_websocket(websocket: WebSocket) -> None:
                 turn_id = payload.get("turn_id")
                 orchestrator.confirm_speech_done(str(turn_id) if turn_id else None)
             elif action == "interrupt":
+                _session_log("interrupt", speaker=payload.get("speaker"), heard=payload.get("heard_text"))
                 await _handle_interrupt()
                 orchestrator.apply_interruption(payload.get("speaker"), str(payload.get("heard_text") or ""))
             elif action == "set_scenario":
@@ -398,6 +400,21 @@ async def panel_websocket(websocket: WebSocket) -> None:
         manager.disconnect(websocket)
 
 
+_SESSION_LOG = Path(__file__).resolve().parent.parent / "logs" / "session.log"
+
+
+def _session_log(event: str, **data: Any) -> None:
+    """Korte gesprekslog (lokaal, git-ignored) om haperingen achteraf te kunnen nalezen."""
+    try:
+        _SESSION_LOG.parent.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        details = " ".join(f"{k}={v!r}" for k, v in data.items())
+        with _SESSION_LOG.open("a", encoding="utf-8") as fh:
+            fh.write(f"{stamp} {event} {details}\n")
+    except Exception:
+        pass
+
+
 async def _handle_user_message(websocket: WebSocket, payload: dict[str, Any]) -> None:
     text = str(payload.get("text", "")).strip()
     if not text:
@@ -411,6 +428,7 @@ async def _handle_user_message(websocket: WebSocket, payload: dict[str, Any]) ->
     if orchestrator.is_busy and payload.get("auto_round"):
         await _handle_interrupt(silent=True)
 
+    _session_log("user", text=text, busy=orchestrator.is_busy, auto_round=bool(payload.get("auto_round")))
     entry = orchestrator.add_user_message(text)
     await manager.broadcast(
         {
@@ -450,6 +468,7 @@ async def _handle_request_turn(websocket: WebSocket, payload: dict[str, Any]) ->
             )
         elif target == "round":
             smart_order = orchestrator.resolve_round_order()
+            _session_log("round", order=smart_order)
             await orchestrator.run_round(
                 manager.broadcast,
                 order=smart_order,
@@ -463,8 +482,10 @@ async def _handle_request_turn(websocket: WebSocket, payload: dict[str, Any]) ->
         orchestrator.cancel_active_speech()
         raise
     except (TurnBusyError, ValueError) as exc:
+        _session_log("turn_error", error=str(exc))
         await websocket.send_json({"type": "error", "message": str(exc)})
     except Exception as exc:
+        _session_log("turn_exception", error=repr(exc))
         await websocket.send_json(
             {"type": "error", "message": f"Fout tijdens beurt: {exc}"}
         )

@@ -1966,3 +1966,9 @@ html[data-layout="tiktok"] .mic-level-meter {
 html[data-layout="tiktok"] #btnLayout .tool-label {
   display: inline !important;
 }
+
+/* Geen microfoon-ballon over je gezicht (je tekst staat al in je tegel, de rode Mic-knop toont
+   dat de microfoon aanstaat); alleen foutmeldingen blijven zichtbaar. */
+#sttBanner:not(.is-error) {
+  display: none !important;
+}

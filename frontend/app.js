@@ -1138,6 +1138,8 @@
 
       // Praten terwijl Jason/Lucia spreken = onderbreken (tenzij de mic hun eigen stem oppikt).
       if (state.currentSpeechTurnId || state.isBusy) {
+        // Eén of twee losse woorden ("Lucia") nooit als echo weggooien: wacht op meer.
+        if (cleaned.split(/\s+/).filter(Boolean).length < 3) return;
         if (looksLikeAgentEcho(cleaned)) {
           state.sttResultOffset = event.results.length;
           state.sttDropWords = 0;
