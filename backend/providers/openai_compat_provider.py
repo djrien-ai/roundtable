@@ -9,6 +9,7 @@ from backend.models import (
     ProviderConfig,
     TimelineEntry,
     enforce_caveman_limits,
+    build_turn_prompt,
     format_timeline_for_llm,
 )
 from backend.providers.base import BaseLLMProvider, ProviderError
@@ -45,11 +46,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         timeline: list[TimelineEntry],
     ) -> str:
         endpoint = self._resolve_endpoint()
-        transcript = format_timeline_for_llm(timeline)
-        user_prompt = (
-            f"Gedeelde gesprekstijdlijn tot nu toe:\n{transcript}\n\n"
-            f"Jij ({agent.display_name}) krijgt nu het woord. Reageer direct volgens de Caveman-regels."
-        )
+        user_prompt = build_turn_prompt(agent, timeline)
 
         headers: dict[str, str] = {"Content-Type": "application/json"}
         headers.update(self.config.extra_headers)

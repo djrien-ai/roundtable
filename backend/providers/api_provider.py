@@ -13,6 +13,7 @@ from backend.models import (
     ProviderConfig,
     TimelineEntry,
     enforce_caveman_limits,
+    build_turn_prompt,
     format_timeline_for_llm,
 )
 from backend.providers.base import BaseLLMProvider, ProviderError
@@ -49,11 +50,7 @@ class DirectAPIProvider(BaseLLMProvider):
                 "Vul een sleutel in via Instellingen of `.env`."
             )
 
-        transcript = format_timeline_for_llm(timeline)
-        user_prompt = (
-            f"Gedeelde gesprekstijdlijn tot nu toe:\n{transcript}\n\n"
-            f"Jij ({agent.display_name}) krijgt nu het woord. Reageer direct volgens de Caveman-regels."
-        )
+        user_prompt = build_turn_prompt(agent, timeline)
 
         if self.vendor == "gemini":
             raw = await self._call_gemini(system_prompt, user_prompt, api_key, oauth_token)
@@ -101,12 +98,7 @@ class DirectAPIProvider(BaseLLMProvider):
                 "Maak gratis een key aan op https://aistudio.google.com/apikey en zet hem in `.env`."
             )
 
-        transcript = format_timeline_for_llm(timeline)
-        user_prompt = (
-            f"Shared conversation timeline so far:\n{transcript}\n\n"
-            f"It is your turn ({agent.display_name}) to speak right now. "
-            "Respond directly in character with 2 to 4 short spoken sentences and zero fluff."
-        )
+        user_prompt = build_turn_prompt(agent, timeline)
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{self.model_name}:streamGenerateContent"

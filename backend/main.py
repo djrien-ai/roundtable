@@ -236,6 +236,16 @@ async def update_settings(payload: SettingsPayload) -> dict[str, Any]:
     return {"status": "ok", "settings": updated}
 
 
+@app.get("/api/progress")
+async def get_progress() -> dict[str, Any]:
+    return orchestrator.player_progress
+
+
+@app.post("/api/progress")
+async def set_progress(payload: dict[str, Any]) -> dict[str, Any]:
+    return orchestrator.update_player_progress(payload)
+
+
 @app.get("/api/director")
 async def director_state() -> dict[str, Any]:
     return director.state()

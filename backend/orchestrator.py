@@ -43,6 +43,7 @@ from backend.models import (
     build_agent_system_prompt,
     default_agents,
     enforce_caveman_limits,
+    build_turn_prompt,
     format_timeline_for_llm,
 )
 from backend.providers.base import BaseLLMProvider
@@ -75,6 +76,44 @@ def _clean_spoken(text: str) -> str:
     cleaned = re.sub(r"\*[^*]{0,80}\*", " ", text or "")
     cleaned = re.sub(r"\[[^\]]{0,40}\]", " ", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+DEFAULT_PLAYER_PROGRESS: dict[str, Any] = {
+    "enabled": True,
+    "completion": "23%",
+    "chapter": "Early story: Jason and Lucia's first real score together (example profile)",
+    "objective": "Lose a 3-star wanted level after the Vice Beach pharmacy job and get the cash to the safehouse",
+    "location": "Vice Beach, heading for the causeway",
+    "money": "$18,400",
+    "vehicle": "Beat-up sedan, low on fuel",
+    "stuck": "I keep getting caught by the police helicopter on the causeway bridge",
+    "notes": "Haven't unlocked the Leonida Keys yet. Lucia's health is low.",
+}
+
+PROGRESS_LABELS = {
+    "completion": "Story completion",
+    "chapter": "Where in the story",
+    "objective": "Current objective",
+    "location": "Current location",
+    "money": "Money",
+    "vehicle": "Vehicle",
+    "stuck": "Where the player is stuck",
+    "notes": "Other notes",
+}
+
+
+def format_player_progress(progress: dict[str, Any]) -> str:
+    rows = [f"- {label}: {progress[k]}" for k, label in PROGRESS_LABELS.items() if str(progress.get(k) or "").strip()]
+    if not rows:
+        return ""
+    return (
+        "PLAYER'S LIVE GAME PROGRESS (from the contact's save game, treat it as fact):\n"
+        + "\n".join(rows)
+        + "\nYou are also the player's in-world companion. When the contact asks about their progress, what to do "
+        "next, or how to get past something, give concrete, practical next steps in character (where to go, what "
+        "to avoid, what to buy or prep, how to handle the cops), based ONLY on this progress. Do not spoil story "
+        "events beyond where the player is now. Keep it short and spoken."
+    )
 
 
 class TurnBusyError(RuntimeError):
@@ -116,6 +155,7 @@ class PanelOrchestrator:
         self.gemini_voice_overrides: dict[str, str] = dict(loaded.get("gemini_voices") or {})
         self.kokoro = KokoroTTSService()
         self.kokoro_overrides: dict[str, str] = dict(loaded.get("kokoro_voices") or {})
+        self.player_progress: dict[str, Any] = {**DEFAULT_PLAYER_PROGRESS, **(loaded.get("player_progress") or {})}
 
         self._mock_provider = MockLLMProvider(
             language=self.tts_settings["language"],
@@ -182,19 +222,24 @@ class PanelOrchestrator:
             user_entries = [e for e in self.timeline if e.speaker == "user"]
             source_text = user_entries[-1].text if user_entries else ""
 
+        # Zonder naam: iedereen, maar wie het laatst sprak komt nu als laatste (geen vaste volgorde).
+        last_ai = next((e.speaker for e in reversed(self.timeline) if e.speaker in enabled), None)
+        default_order = [a for a in enabled if a != last_ai] + ([last_ai] if last_ai in enabled else [])
+
         if not source_text:
-            return enabled
+            return default_order
 
         lowered = source_text.lower()
         matches: list[tuple[int, str]] = []
+        aliases = {
+            # inclusief veelvoorkomende spraakherkenningsvarianten
+            "gemini": {"jason", "jase", "jace", "jayson", "jaysen", "gemini"},
+            "claude": {"lucia", "lucía", "luce", "lucy", "luchia", "lusia", "claude"},
+        }
 
         for agent_id in enabled:
             cfg = self.agents[agent_id]
-            candidates = {agent_id.lower()}
-            if agent_id == "gemini":
-                candidates.update({"jason", "jase"})
-            elif agent_id == "claude":
-                candidates.update({"lucia", "luce"})
+            candidates = {agent_id.lower()} | aliases.get(agent_id, set())
             # Voeg losse naamdelen toe (bijv. "ChatGPT / Custom" -> "chatgpt", "custom")
             for part in re.split(r"[\s/·,-]+", cfg.display_name.lower()):
                 cleaned = part.strip()
@@ -211,12 +256,16 @@ class PanelOrchestrator:
                 matches.append((earliest, agent_id))
 
         if not matches:
-            return enabled
+            return default_order
 
         matches.sort(key=lambda item: item[0])
         prioritized = [agent_id for _, agent_id in matches]
-        remaining = [agent_id for agent_id in enabled if agent_id not in prioritized]
-        return prioritized + remaining
+        # Spreek je iemand bij naam aan, dan antwoordt alleen die persoon -
+        # tenzij je duidelijk iedereen aanspreekt ("both", "guys", "jullie", ...).
+        group_words = r"\b(both|you two|guys|everyone|everybody|y'?all|you all|jullie|allebei|iedereen)\b"
+        if re.search(group_words, lowered):
+            return prioritized + [a for a in default_order if a not in prioritized]
+        return prioritized
 
     def get_avatar_assets(self) -> dict[str, dict[str, Any]]:
         """Geeft cache-busted portret-URL's voor alle AI-deelnemers uit `frontend/assets/avatars/`."""
@@ -302,6 +351,38 @@ class PanelOrchestrator:
             "badge": f"AI · {short}",
             "role": cfg.role,
         }
+
+    def _system_prompt(self, agent: AgentConfig, language: str) -> str:
+        prompt = build_agent_system_prompt(agent, language=language, scenario=self.scenario)
+        if self.scenario == SCENARIO_GTA_VI and self.player_progress.get("enabled"):
+            block = format_player_progress(self.player_progress)
+            if block:
+                prompt = f"{prompt}\n\n{block}"
+        return prompt
+
+    def update_player_progress(self, updates: dict[str, Any]) -> dict[str, Any]:
+        for key in ("enabled", *PROGRESS_LABELS.keys()):
+            if key not in updates:
+                continue
+            if key == "enabled":
+                self.player_progress["enabled"] = bool(updates["enabled"])
+            else:
+                self.player_progress[key] = str(updates[key] or "").strip()[:400]
+        self.config_store.save(
+            providers=self.provider_configs,
+            avatar_worker_url=self.avatar_bridge.url,
+            tts_settings=self.tts_settings,
+            scenario=self.scenario,
+            extra={
+                "voice_engine": self.voice_engine,
+                "avatar_engine": self.avatar_engine,
+                "gemini_tts_model": self.gemini_tts_model,
+                "gemini_voices": self.gemini_voice_overrides,
+                "kokoro_voices": self.kokoro_overrides,
+                "player_progress": self.player_progress,
+            },
+        )
+        return self.player_progress
 
     @property
     def avatar_mode(self) -> str:
@@ -477,6 +558,7 @@ class PanelOrchestrator:
                     "gemini_tts_model": self.gemini_tts_model,
                     "gemini_voices": self.gemini_voice_overrides,
                     "kokoro_voices": self.kokoro_overrides,
+                    "player_progress": self.player_progress,
                 },
             )
 
@@ -725,7 +807,7 @@ class PanelOrchestrator:
         meta = self.get_effective_agent_meta(agent_id)
         provider = self.providers[agent_id]
         language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
-        system_prompt = build_agent_system_prompt(agent, language=language, scenario=self.scenario)
+        system_prompt = self._system_prompt(agent, language)
         turn_id = uuid.uuid4().hex[:10]
         effective_agent = AgentConfig(
             agent_id=agent.agent_id,
@@ -734,6 +816,7 @@ class PanelOrchestrator:
             persona_prompt=agent.persona_prompt,
             accent=agent.accent,
             enabled=agent.enabled,
+            language="en" if language == "en" else "nl",
         )
 
         self.active_speaker = agent_id
@@ -1029,11 +1112,7 @@ class PanelOrchestrator:
             f"{system_prompt}\n\nVOICE & DELIVERY: {style} "
             "Sound like a real person talking on a video call. Never read stage directions aloud."
         )
-        user_text = (
-            f"Shared conversation timeline so far:\n{format_timeline_for_llm(timeline_snapshot)}\n\n"
-            f"It is your turn ({agent.display_name}) to speak right now. "
-            "Respond directly in character with 2 to 4 short spoken sentences and zero fluff."
-        )
+        user_text = build_turn_prompt(agent, timeline_snapshot)
 
         t_start = time.perf_counter()
         first_audio_at: float | None = None
@@ -1155,7 +1234,7 @@ class PanelOrchestrator:
         style = (style or default_style).strip()
         meta = self.get_effective_agent_meta(agent_id)
         language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
-        system_prompt = build_agent_system_prompt(self.agents[agent_id], language=language, scenario=self.scenario)
+        system_prompt = self._system_prompt(self.agents[agent_id], language)
         prompt = f"{system_prompt}\n\nVOICE & DELIVERY: {style} Sound like a real person on a video call."
         user_text = (
             f"Voice check before the call starts: as {meta['name']}, say two short in-character sentences "
@@ -1186,7 +1265,7 @@ class PanelOrchestrator:
         meta = self.get_effective_agent_meta(agent_id)
         provider = self.providers[agent_id]
         language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
-        system_prompt = build_agent_system_prompt(agent, language=language, scenario=self.scenario)
+        system_prompt = self._system_prompt(agent, language)
         turn_id = uuid.uuid4().hex[:10]
 
         # Fase 1: Denkt na (LLM bezig — nog GEEN spreek-animatie of geluidsring)
@@ -1214,6 +1293,7 @@ class PanelOrchestrator:
             persona_prompt=agent.persona_prompt,
             accent=agent.accent,
             enabled=agent.enabled,
+            language="en" if language == "en" else "nl",
         )
 
         t_turn_start = time.perf_counter()

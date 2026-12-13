@@ -209,6 +209,7 @@ class LocalConfigStore:
             "providers": defaults,
             "voice_engine": _pick("voice_engine", ("live", "kokoro", "gemini", "edge")),
             "kokoro_voices": stored.get("kokoro_voices") if isinstance(stored.get("kokoro_voices"), dict) else {},
+            "player_progress": stored.get("player_progress") if isinstance(stored.get("player_progress"), dict) else {},
             "avatar_engine": _pick("avatar_engine", ("live", "colab")),
             "gemini_tts_model": str(stored.get("gemini_tts_model") or "").strip(),
             "gemini_voices": stored.get("gemini_voices") if isinstance(stored.get("gemini_voices"), dict) else {},

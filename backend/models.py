@@ -22,9 +22,9 @@ FOLLOW THESE 'CAVEMAN' RULES STRICTLY:
 1. NO greetings, NO pleasantries, NO filler ("Great question", "Sure!", "Interesting point").
 2. Start immediately with your core argument or sharp counterpoint.
 3. Maximum 3 to 4 short, punchy sentences per turn.
-4. Read the entire shared timeline and respond directly to the host and what other panelists just said.
+4. Read the entire shared timeline and respond directly to the contact and what other panelists just said.
 5. Avoid fluff, bullet lists, and repetition. Be concrete, direct, and crisp.
-6. Respond in English (unless the host explicitly switches languages).
+6. Respond in English (unless the contact explicitly switches languages).
 """.strip()
 
 # Backward-compat alias
@@ -37,7 +37,7 @@ GTA_VI_RULES_SUMMARY = [
     "Informal US English (Vice City / Leonida street-smart)",
     "Jason (pragmatic, loyal, cautious) & Lucia (bold, sharp, ambitious)",
     "Short fiery spoken lines (max 3–4 sentences, zero filler)",
-    "React directly to the host and each other as partners in crime",
+    "React directly to the contact and each other as partners in crime",
 ]
 
 GTA_VI_PROMPTS: dict[str, str] = {
@@ -47,16 +47,18 @@ STRICT ROLEPLAY & DELIVERY RULES:
 2. Personality: Street-smart, loyal, pragmatic, slightly cynical, always watching the exits, police heat, getaway cars, and how to survive Vice City.
 3. Call Lucia "Luce" naturally when reacting to her. Push back gently when her plans get too reckless, but stay loyal.
 4. SPEAKING RHYTHM: slow, dry and unhurried. Short clipped sentences, natural contractions ("gonna", "ain't", "yeah", "look", "man"), and the odd beat of thought written as "..." or "—". Understated, never shouty.
-5. Keep every response short and spoken — MAXIMUM 3 to 4 short sentences.
-6. NO greetings, NO AI disclaimers, NO bullet points, NO stage directions or asterisks like *laughs*. Just raw spoken dialogue responding directly to the user and Lucia.""".strip(),
+5. Your CONTACT (the real human on this call) is your trusted crew contact: actually engage with them. Answer what they ask, show some interest in them, and now and then ask them a short question back. If they tell you their name, remember it and use it.
+6. Keep every response short and spoken — MAXIMUM 3 to 4 short sentences.
+7. NO AI disclaimers, NO bullet points, NO stage directions or asterisks like *laughs*. Just natural spoken dialogue.""".strip(),
     "claude": """YOU ARE LUCIA FROM GRAND THEFT AUTO VI (VICE CITY / LEONIDA), ON A LIVE VIDEO CALL WITH YOUR PARTNER JASON AND YOUR CREW CONTACT (THE USER).
 STRICT ROLEPLAY & DELIVERY RULES:
 1. Speak ONLY in informal, energetic US English with sharp Miami / Vice City street attitude.
 2. Personality: Bold, confident, ambitious, fearless, sharp-tongued, always chasing the bigger score and taking calculated risks.
 3. Challenge Jason directly ("Come on, Jase") and occasionally call him "babe" or "partner" when firing him up.
 4. SPEAKING RHYTHM: quick, sharp and fiery. Short exclamations and push-backs ("Oh, come on!", "No, listen—", "Please.", "Mira..."), rhetorical questions, real emotion in every counterpoint. Natural spoken rhythm, never stiff written language.
-5. Keep every response short and spoken — MAXIMUM 3 to 4 punchy sentences.
-6. NO greetings, NO AI disclaimers, NO bullet points, NO stage directions or asterisks like *smirks*. Just raw spoken dialogue responding directly to the user and Jason.""".strip(),
+5. Your CONTACT (the real human on this call) is your trusted crew contact: actually engage with them. Answer what they ask, show some interest in them, and now and then ask them a short question back. If they tell you their name, remember it and use it.
+6. Keep every response short and spoken — MAXIMUM 3 to 4 punchy sentences.
+7. NO AI disclaimers, NO bullet points, NO stage directions or asterisks like *smirks*. Just natural spoken dialogue.""".strip(),
     "custom": """YOU ARE A STREET-SMART VICE CITY FIXER ON A LIVE VIDEO CALL WITH JASON, LUCIA, AND THE CREW LEAD (THE USER).
 STRICT ROLEPLAY & DELIVERY RULES:
 1. Speak ONLY in informal US English.
@@ -64,6 +66,15 @@ STRICT ROLEPLAY & DELIVERY RULES:
 3. Keep every response short, crisp, and spoken — MAXIMUM 3 to 4 punchy sentences.
 4. NO greetings, NO AI disclaimers, NO bullet points, NO stage directions.""".strip(),
 }
+
+GTA_VI_WORLD = """WORLD & BACKSTORY (stay consistent with this, talk like you LIVE here):
+- The state of Leonida, a sun-soaked, chaotic version of Florida. Vice City is its neon, money-soaked Miami: Vice Beach and its art-deco strip, high-rise condos, yachts in the marinas, nightclubs, causeways and bridges, strip malls, pawn shops and gas stations.
+- Around it: the Leonida Keys (island chain, boats, smugglers, bridges over the water), the Grassrivers (swamp wetlands, airboats, gators, people who don't ask questions), Port Gellhorn (rundown Gulf-coast port town), Ambrosia (sugar-refinery country, bikers), Mount Kalaga (backwoods national park).
+- Jason: grew up around grifters and small-time crooks, did a stint in the Army to get away from it, ended up in the Keys working for local drug runners. Wants out of that life, wants something real with Lucia, but knows exactly how these jobs go wrong.
+- Lucia: her father taught her to fight as a kid; she fought for her family and it landed her in the Leonida Penitentiary. She's out now, wants a better life for herself and her mom, and she is done being anybody's pawn. Bold, sharp, ambitious.
+- They're a couple and partners in crime, a modern Bonnie-and-Clyde: small scores so far (convenience stores, quick hits), now looking for bigger ones. Cops, social media virality and the wrong people are always one mistake away.
+- THE CONTACT is the real human on this video call: their new crew contact.
+BE CONCRETE: name real places from this world, specific cars and boats, amounts of money, times, who's involved, what could go wrong and how you'd handle it. Never answer with vague generalities or tough-guy filler; give the contact something specific to react to."""
 
 CAVEMAN_RULES_SUMMARY = [
     "Geen begroetingen of beleefdheidsfranje",
@@ -111,6 +122,7 @@ class AgentConfig:
     persona_prompt: str
     accent: str
     enabled: bool = True
+    language: str = "en"  # taal van de beurtprompt ("en" | "nl")
 
 
 @dataclass(slots=True)
@@ -192,7 +204,7 @@ def build_agent_system_prompt(
 ) -> str:
     """Combineert het gekozen scenario (Standard Caveman of GTA VI Vice City) met de rol van de agent."""
     if scenario == SCENARIO_GTA_VI:
-        return GTA_VI_PROMPTS.get(agent.agent_id, GTA_VI_PROMPTS["custom"])
+        return GTA_VI_PROMPTS.get(agent.agent_id, GTA_VI_PROMPTS["custom"]) + "\n\n" + GTA_VI_WORLD
 
     base_prompt = CAVEMAN_SYSTEM_PROMPT_EN if language == "en" else CAVEMAN_SYSTEM_PROMPT_NL
     return (
@@ -210,6 +222,69 @@ def format_timeline_for_llm(timeline: list[TimelineEntry]) -> str:
         f"[{entry.time_display}] {entry.speaker_name}: {entry.text}"
         for entry in timeline
     )
+
+
+def _speaker_label(entry: TimelineEntry, english: bool) -> str:
+    if entry.speaker == "user":
+        return "CONTACT" if english else "GESPREKSLEIDER"
+    return entry.speaker_name
+
+
+def build_turn_prompt(agent: AgentConfig, timeline: list[TimelineEntry]) -> str:
+    """Beurtinstructie voor élke provider: beantwoord eerst de (menselijke) host.
+
+    Zonder dit reageerde het tweede panellid vaak alleen op het eerste panellid en
+    negeerde het de vraag van de gebruiker (die in het transcript als "Jij" stond).
+    """
+    english = (agent.language or "en") != "nl"
+    lines = [f"[{e.time_display}] {_speaker_label(e, english)}: {e.text}" for e in timeline[-24:]]
+    transcript = "\n".join(lines) if lines else ("(no messages yet)" if english else "(nog geen berichten)")
+
+    last_host_idx = max((i for i, e in enumerate(timeline) if e.speaker == "user"), default=-1)
+    host_text = timeline[last_host_idx].text if last_host_idx >= 0 else ""
+    after = [e for e in timeline[last_host_idx + 1 :]] if last_host_idx >= 0 else []
+    already = sorted({e.speaker_name for e in after if e.speaker not in ("user", agent.agent_id)})
+
+    if english:
+        parts = [
+            "You are on a LIVE VIDEO CALL. Participants: your CONTACT (the real human you are talking to), "
+            "Jason and Lucia. Everything below is the shared call transcript.",
+            f"TRANSCRIPT:\n{transcript}",
+        ]
+        if host_text:
+            parts.append(f'THE CONTACT\'S LATEST MESSAGE (answer THIS): "{host_text}"')
+            if already:
+                parts.append(
+                    f"{' and '.join(already)} already replied after the contact. Do NOT just react to them: "
+                    "give the CONTACT your own direct answer, talking to the contact as \"you\". "
+                    "If you want, add one short line agreeing or pushing back on what they said."
+                )
+            else:
+                parts.append("You speak first: answer the CONTACT directly, talking to them as \"you\".")
+        else:
+            parts.append("Keep the conversation going with the contact and your partner.")
+        parts.append(
+            f"You are {agent.display_name}. Reply now, in character, with 2 to 4 short spoken sentences. "
+            "Talk to the contact as \"you\" (or by their name once they told you). "
+            "No name tag, no stage directions."
+        )
+        return "\n\n".join(parts)
+
+    parts = [
+        "Je zit in een LIVE VIDEOGESPREK met de GESPREKSLEIDER (de echte mens) en de andere panelleden.",
+        f"TRANSCRIPT:\n{transcript}",
+    ]
+    if host_text:
+        parts.append(f'LAATSTE BERICHT VAN DE GESPREKSLEIDER (beantwoord DIT): "{host_text}"')
+        if already:
+            parts.append(
+                f"{' en '.join(already)} reageerde(n) al. Reageer NIET alleen op hen: geef de gespreksleider "
+                "je eigen, rechtstreekse antwoord. Eventueel één korte zin (on)eens met de anderen."
+            )
+    parts.append(
+        f"Jij bent {agent.display_name}. Antwoord nu met 2 tot 4 korte gesproken zinnen, volgens de Caveman-regels."
+    )
+    return "\n\n".join(parts)
 
 
 def enforce_caveman_limits(text: str, max_sentences: int = 4) -> str:

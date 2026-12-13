@@ -317,6 +317,16 @@
             <span class="unread-badge hidden" id="chatUnreadBadge">0</span>
           </button>
 
+          <button type="button" class="tool-btn" id="btnProgress" title="Spelvoortgang: Jason &amp; Lucia als in-game helpdesk">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 12h4M8 10v4" />
+              <circle cx="15" cy="11" r="1" />
+              <circle cx="18" cy="13" r="1" />
+              <path d="M17.3 5H6.7a4 4 0 0 0-3.98 3.6L2 15.5A2.9 2.9 0 0 0 7 17.5L9 15h6l2 2.5a2.9 2.9 0 0 0 5-2l-.7-6.9A4 4 0 0 0 17.3 5Z" />
+            </svg>
+            <span class="tool-label">Voortgang</span>
+          </button>
+
           <button type="button" class="tool-btn" id="btnDirector" title="Director Mode: vooraf gerenderd script, reacties starten direct">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 11v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8Z" />
@@ -412,6 +422,67 @@
     <span class="director-prompter-tag">DIRECTOR</span>
     <span id="directorPrompterText">Jouw regel...</span>
     <span class="director-prompter-hint">Spreek je regel &rarr; Enter / &rarr; = reactie &middot; Esc = stoppen</span>
+  </div>
+
+  <div class="modal-backdrop hidden" id="progressModal" role="dialog" aria-modal="true" aria-labelledby="progressModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="progressModalTitle">Spelvoortgang &middot; in-game helpdesk (concept)</h2>
+          <p class="modal-subtitle">
+            Stel je voor dat dit live uit je savegame komt. Jason en Lucia kennen je voortgang en vertellen je in hun rol wat je nu kunt doen, zonder verder te spoilen dan waar je zit.
+          </p>
+        </div>
+        <button type="button" class="icon-close-btn" id="btnCloseProgress" aria-label="Sluiten">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" x2="6" y1="6" y2="18" />
+            <line x1="6" x2="18" y1="6" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="settings-section">
+        <label class="inline-toggle"><input type="checkbox" id="progressEnabled" /> <span>Voortgang meegeven aan Jason &amp; Lucia</span></label>
+        <div class="settings-grid-3" style="margin-top: 8px;">
+          <div class="field-group">
+            <label class="field-label" for="progress-completion">Voltooiing van het verhaal</label>
+            <input type="text" id="progress-completion" data-key="completion" class="progress-input" placeholder="23%" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="progress-chapter">Waar in het verhaal</label>
+            <input type="text" id="progress-chapter" data-key="chapter" class="progress-input" placeholder="Vroeg in het verhaal..." />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="progress-objective">Huidig doel</label>
+            <input type="text" id="progress-objective" data-key="objective" class="progress-input" placeholder="Raak de politie kwijt na..." />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="progress-location">Locatie</label>
+            <input type="text" id="progress-location" data-key="location" class="progress-input" placeholder="Vice Beach" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="progress-money">Geld</label>
+            <input type="text" id="progress-money" data-key="money" class="progress-input" placeholder="$18,400" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="progress-vehicle">Voertuig</label>
+            <input type="text" id="progress-vehicle" data-key="vehicle" class="progress-input" placeholder="Oude sedan, bijna zonder benzine" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="progress-stuck">Waar zit je vast?</label>
+            <input type="text" id="progress-stuck" data-key="stuck" class="progress-input" placeholder="Ik word steeds gepakt door de helikopter..." />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="progress-notes">Overige notities</label>
+            <input type="text" id="progress-notes" data-key="notes" class="progress-input" placeholder="Leonida Keys nog niet vrijgespeeld..." />
+          </div>
+        </div>
+        <p class="field-hint">Voorbeeldvraag (Engels): <em>"Jason, Lucia, I'm stuck. Based on where I'm at, what should I do next?"</em></p>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btnProgressAsk">Stel de voorbeeldvraag</button>
+          <button type="button" class="btn-primary" id="btnProgressSave">Opslaan</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="modal-backdrop hidden" id="directorModal" role="dialog" aria-modal="true" aria-labelledby="directorModalTitle">

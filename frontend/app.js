@@ -39,6 +39,10 @@
       desc: 'Hit <strong>Enter</strong> or turn on your <strong>Mic</strong> (English) to jump right in. Say <em>"Lucia, ..."</em> or <em>"Jason, ..."</em> to give them the floor first. Press <strong>Spacebar</strong> anytime to interrupt.',
       chips: [
         {
+          label: "Helpdesk: what should I do next?",
+          prompt: "Jason, Lucia, I'm stuck. Based on where I'm at in the game, what should I do next?",
+        },
+        {
           label: "Ocean Beach vault job tonight?",
           prompt: "Alright you two, Vice City PD is swarming Ocean Beach—how do we pull off the vault job tonight?",
         },
@@ -2538,6 +2542,59 @@
       updatePrompter();
     }
   }, true);
+
+  // =========================================================================
+  // Spelvoortgang (in-game helpdesk concept)
+  // =========================================================================
+  const progressModal = document.getElementById("progressModal");
+  const progressEnabled = document.getElementById("progressEnabled");
+
+  async function openProgress() {
+    progressModal.classList.remove("hidden");
+    try {
+      const data = await (await fetch("/api/progress")).json();
+      progressEnabled.checked = Boolean(data.enabled);
+      document.querySelectorAll(".progress-input").forEach((el) => {
+        el.value = data[el.dataset.key] || "";
+      });
+    } catch {
+      showToast("Kon spelvoortgang niet laden.", "error");
+    }
+  }
+
+  async function saveProgress() {
+    const payload = { enabled: progressEnabled.checked };
+    document.querySelectorAll(".progress-input").forEach((el) => {
+      payload[el.dataset.key] = el.value;
+    });
+    const resp = await fetch("/api/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  }
+
+  document.getElementById("btnProgress").addEventListener("click", openProgress);
+  document.getElementById("btnCloseProgress").addEventListener("click", () => progressModal.classList.add("hidden"));
+  document.getElementById("btnProgressSave").addEventListener("click", async () => {
+    try {
+      await saveProgress();
+      progressModal.classList.add("hidden");
+      showToast("Spelvoortgang opgeslagen: Jason & Lucia weten waar je zit.", "info");
+    } catch (err) {
+      showToast(`Opslaan mislukt: ${err.message}`, "error");
+    }
+  });
+  document.getElementById("btnProgressAsk").addEventListener("click", async () => {
+    try {
+      await saveProgress();
+    } catch {
+      // vraag toch stellen
+    }
+    progressModal.classList.add("hidden");
+    submitUserMessage("Jason, Lucia, I'm stuck. Based on where I'm at in the game, what should I do next?", true);
+  });
 
   // Start applicatie
   initPreferences();

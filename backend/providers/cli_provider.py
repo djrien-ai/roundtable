@@ -24,6 +24,7 @@ from backend.models import (
     ProviderConfig,
     TimelineEntry,
     enforce_caveman_limits,
+    build_turn_prompt,
     format_timeline_for_llm,
 )
 from backend.providers.base import BaseLLMProvider, CLIProviderError
@@ -83,12 +84,7 @@ class CLIProvider(BaseLLMProvider):
 
     @staticmethod
     def _turn_prompt(agent: AgentConfig, timeline: list[TimelineEntry]) -> str:
-        transcript = format_timeline_for_llm(timeline)
-        return (
-            f"Shared conversation timeline so far:\n{transcript}\n\n"
-            f"It is your turn ({agent.display_name}) to speak right now. "
-            "Respond directly in character with 2 to 4 short spoken sentences and zero fluff."
-        )
+        return build_turn_prompt(agent, timeline)
 
     @staticmethod
     def _env() -> dict[str, str]:
