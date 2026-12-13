@@ -453,14 +453,18 @@ body {
   object-fit: cover;
 }
 
-.avatar-portrait.avatar-alive {
-  animation: portrait-breathe 6.5s ease-in-out infinite;
+.avatar-portrait.avatar-alive,
+.viseme-canvas.avatar-alive {
+  transform-origin: 50% 80%;
+  animation: portrait-breathe 9s ease-in-out infinite;
   will-change: transform;
 }
 
 @keyframes portrait-breathe {
-  0%, 100% { transform: scale(1.01) translate3d(0, 0, 0); }
-  50% { transform: scale(1.024) translate3d(0, -2px, 0); }
+  0%, 100% { transform: scale(1.02) translate3d(0, 0, 0) rotate(0deg); }
+  23% { transform: scale(1.028) translate3d(-2px, -2px, 0) rotate(-0.25deg); }
+  50% { transform: scale(1.034) translate3d(1px, -3px, 0) rotate(0.15deg); }
+  74% { transform: scale(1.026) translate3d(3px, -1px, 0) rotate(0.3deg); }
 }
 
 .webcam-video {
@@ -1731,3 +1735,5 @@ body {
 .director-lines li[data-status="rendering"]::marker { color: #f59e0b; }
 .director-lines li[data-status="error"]::marker { color: #ef4444; }
 .director-lines .dl-meta { opacity: 0.6; margin-left: 6px; }
+
+#card-claude .viseme-canvas.avatar-alive { animation-delay: -4.2s; animation-duration: 10.5s; }

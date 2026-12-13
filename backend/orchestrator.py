@@ -229,43 +229,54 @@ class PanelOrchestrator:
         if not source_text:
             return default_order
 
-        lowered = source_text.lower()
-        matches: list[tuple[int, str]] = []
-        aliases = {
-            # inclusief veelvoorkomende spraakherkenningsvarianten
-            "gemini": {"jason", "jase", "jace", "jayson", "jaysen", "gemini"},
-            "claude": {"lucia", "lucía", "luce", "lucy", "luchia", "lusia", "claude"},
-        }
-
-        for agent_id in enabled:
-            cfg = self.agents[agent_id]
-            candidates = {agent_id.lower()} | aliases.get(agent_id, set())
-            # Voeg losse naamdelen toe (bijv. "ChatGPT / Custom" -> "chatgpt", "custom")
-            for part in re.split(r"[\s/·,-]+", cfg.display_name.lower()):
-                cleaned = part.strip()
-                if len(cleaned) >= 3:
-                    candidates.add(cleaned)
-
-            earliest: int | None = None
-            for token in candidates:
-                m = re.search(rf"\b{re.escape(token)}\b", lowered)
-                if m and (earliest is None or m.start() < earliest):
-                    earliest = m.start()
-
-            if earliest is not None:
-                matches.append((earliest, agent_id))
-
+        matches = self._addressed_agents(source_text, enabled)
         if not matches:
+            # Geen naam genoemd: blijf bij wie je net aansprak (vervolgvraag aan Lucia blijft voor Lucia),
+            # zolang sindsdien alleen die persoon antwoordde.
+            user_idx = [i for i, e in enumerate(self.timeline) if e.speaker == "user"]
+            if text is None and len(user_idx) >= 2:
+                prev_text = self.timeline[user_idx[-2]].text
+                prev_addr = [a for _, a in self._addressed_agents(prev_text, enabled)]
+                between = {e.speaker for e in self.timeline[user_idx[-2] + 1 : user_idx[-1]] if e.speaker != "user"}
+                if len(prev_addr) == 1 and between <= set(prev_addr) and not self._is_group_address(source_text):
+                    return prev_addr
             return default_order
 
-        matches.sort(key=lambda item: item[0])
         prioritized = [agent_id for _, agent_id in matches]
         # Spreek je iemand bij naam aan, dan antwoordt alleen die persoon -
         # tenzij je duidelijk iedereen aanspreekt ("both", "guys", "jullie", ...).
-        group_words = r"\b(both|you two|guys|everyone|everybody|y'?all|you all|jullie|allebei|iedereen)\b"
-        if re.search(group_words, lowered):
+        if self._is_group_address(source_text):
             return prioritized + [a for a in default_order if a not in prioritized]
         return prioritized
+
+    @staticmethod
+    def _is_group_address(text: str) -> bool:
+        return bool(
+            re.search(
+                r"\b(both|you two|guys|everyone|everybody|y'?all|you all|jullie|allebei|iedereen)\b",
+                (text or "").lower(),
+            )
+        )
+
+    def _addressed_agents(self, text: str, enabled: list[str]) -> list[tuple[int, str]]:
+        """Welke panelleden worden bij naam genoemd (ook spraakherkenningsvarianten), in volgorde."""
+        lowered = (text or "").lower()
+        aliases = {
+            "gemini": {"jason", "jase", "jace", "jayson", "jaysen", "gemini"},
+            "claude": {"lucia", "lucía", "luce", "lucy", "luchia", "lusia", "lucie", "claude"},
+        }
+        matches: list[tuple[int, str]] = []
+        for agent_id in enabled:
+            cfg = self.agents[agent_id]
+            candidates = {agent_id.lower()} | aliases.get(agent_id, set())
+            for part in re.split(r"[\s/·,-]+", cfg.display_name.lower()):
+                if len(part.strip()) >= 3:
+                    candidates.add(part.strip())
+            positions = [m.start() for t in candidates for m in [re.search(rf"\b{re.escape(t)}\b", lowered)] if m]
+            if positions:
+                matches.append((min(positions), agent_id))
+        matches.sort(key=lambda item: item[0])
+        return matches
 
     def get_avatar_assets(self) -> dict[str, dict[str, Any]]:
         """Geeft cache-busted portret-URL's voor alle AI-deelnemers uit `frontend/assets/avatars/`."""

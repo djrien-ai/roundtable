@@ -612,6 +612,10 @@
               <button type="button" class="btn-secondary btn-voice-preview" data-agent="claude" data-engine="kokoro">&#9654; Beluister</button>
             </div>
           </div>
+          <label class="inline-toggle" style="margin-top: 10px; display: flex;">
+            <input type="checkbox" id="toggleVoiceBargeIn" />
+            <span>Onderbreken met je stem (microfoon blijft luisteren terwijl zij praten; koptelefoon aanbevolen)</span>
+          </label>
           <p class="field-hint" id="voiceEngineHint">
             Gemini Live en Gemini TTS gebruiken <code>GEMINI_API_KEY</code> uit <code>.env</code> (gratis tier). Bij een fout of limiet valt de app automatisch terug op het tekstmodel + edge-tts.
             Video-loops: zet <code>gemini_idle.mp4</code>, <code>gemini_talk.mp4</code>, <code>claude_idle.mp4</code> en <code>claude_talk.mp4</code> in <code>frontend/assets/avatars/</code> (zie README).

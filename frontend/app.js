@@ -3,7 +3,23 @@
 
   const THEME_KEY = "roundtable_theme";
   const AUTOFLOW_KEY = "roundtable_autoflow";
-  const STT_SILENCE_MS = 1100;
+  const STT_SILENCE_MS = 1300;
+
+  // Slim wachten: onafgemaakte zinnen ("I want to ask Lucia...", "so...") krijgen meer tijd,
+  // een duidelijke vraag ("...?") wordt sneller verstuurd.
+  function silenceDelayFor(text) {
+    const t = (text || "").trim().toLowerCase();
+    const words = t.split(/\s+/).filter(Boolean);
+    if (/\?\s*$/.test(t) && words.length >= 3) return 900;
+    if (
+      /\b(i want to ask|i wanna ask|i have a question|i've got a question|quick question|let me ask|can i ask|hold on|wait)\b/.test(t) ||
+      /\b(and|so|but|or|because|like|um+|uh+|the|a|an|to|about|that|if|with|of|for|you know|i mean)$/.test(t)
+    ) {
+      return 2600;
+    }
+    if (words.length < 4) return 2000;
+    return STT_SILENCE_MS;
+  }
 
   const MODE_LABELS = {
     mock: "Simulatie",
@@ -112,6 +128,8 @@
     micAnalyser: null,
     micMeterRaf: null,
 
+    voiceBargeIn: localStorage.getItem("roundtable.voiceBargeIn") !== "0",
+    sttResultOffset: 0,
     reconnectTimer: null,
     userPulseTimer: null,
     sessionStart: Date.now(),
@@ -1022,7 +1040,9 @@
     state.sttLastText = "";
     if (!spoken) return;
 
-    if (state.autoFlow) {
+    // Volgende uiting begint na de resultaten die we nu verstuurd hebben.
+    state.sttResultOffset = state.sttResultCount || state.sttResultOffset;
+    if (state.autoFlow && !state.voiceBargeIn) {
       state.sttPausedForAgents = true;
       stopRecognitionInstance();
     }
@@ -1055,7 +1075,8 @@
       return;
     }
 
-    if (state.isRecognizing || !state.micModeActive || state.isBusy) return;
+    if (state.isRecognizing || !state.micModeActive) return;
+    if (state.isBusy && !state.voiceBargeIn) return;
 
     const recognition = new SpeechRecognition();
     const recLang = state.scenario === "gta_vi" || state.ttsLanguage === "en" ? "en-US" : "nl-NL";
@@ -1066,6 +1087,7 @@
     state.recognition = recognition;
     state.sttAccumulatedText = "";
     state.sttLastText = "";
+    state.sttResultOffset = 0;
 
     recognition.onstart = () => {
       state.isRecognizing = true;
@@ -1079,7 +1101,8 @@
 
     recognition.onresult = (event) => {
       let combined = "";
-      for (let i = 0; i < event.results.length; i++) {
+      state.sttResultCount = event.results.length;
+      for (let i = state.sttResultOffset; i < event.results.length; i++) {
         const alt = event.results[i][0];
         if (alt && alt.transcript) {
           combined += `${alt.transcript} `;
@@ -1087,6 +1110,17 @@
       }
       const cleaned = combined.replace(/\s+/g, " ").trim();
       if (!cleaned) return;
+
+      // Praten terwijl Jason/Lucia spreken = onderbreken (tenzij de mic hun eigen stem oppikt).
+      if (state.currentSpeechTurnId || state.isBusy) {
+        if (looksLikeAgentEcho(cleaned)) {
+          state.sttResultOffset = event.results.length;
+          return;
+        }
+        const words = cleaned.split(/\s+/).filter(Boolean);
+        if (!state.voiceBargeIn || words.length < 2) return;
+        triggerBargeIn();
+      }
 
       sttBanner.classList.remove("is-error");
       state.sttAccumulatedText = cleaned;
@@ -1101,7 +1135,7 @@
         if (state.autoFlow) {
           state.sttSilenceTimer = setTimeout(() => {
             flushSpokenTranscript();
-          }, STT_SILENCE_MS);
+          }, silenceDelayFor(cleaned));
         }
       }
     };
@@ -1144,7 +1178,7 @@
         return;
       }
 
-      if (state.micModeActive && !state.isBusy && !state.sttPausedForAgents) {
+      if (state.micModeActive && (state.voiceBargeIn || (!state.isBusy && !state.sttPausedForAgents))) {
         setTimeout(() => startRecognitionInstance(), 320);
       } else if (!sttBanner.classList.contains("is-error")) {
         sttBanner.classList.add("hidden");
@@ -1157,6 +1191,18 @@
       state.isRecognizing = false;
       showSttError(`Kon spraakherkenning niet starten: ${err ? err.message : "fout"}`, false);
     }
+  }
+
+  // Echo-filter: woorden die (grotendeels) in de ondertitel van de spreker staan, komen via
+  // je speakers terug in de microfoon en mogen geen onderbreking veroorzaken.
+  function looksLikeAgentEcho(text) {
+    const speaker = state.currentSpeakingAgent || state.activeSpeaker;
+    const captionEl = speaker ? tileCaptions[speaker] : null;
+    const caption = captionEl ? captionEl.textContent.toLowerCase() : "";
+    const words = (text.toLowerCase().match(/[a-z']+/g) || []).filter((w) => w.length > 2);
+    if (!caption || words.length === 0) return false;
+    const hits = words.filter((w) => caption.includes(w)).length;
+    return hits / words.length >= 0.6;
   }
 
   function toggleMicrophone() {
@@ -1809,6 +1855,8 @@
     inputAvatarWorkerUrl.value = s.avatar_worker_url || "";
     if (selectVoiceEngine) selectVoiceEngine.value = s.voice_engine || "live";
     if (selectAvatarEngine) selectAvatarEngine.value = s.avatar_engine || "live";
+    const bargeToggle = document.getElementById("toggleVoiceBargeIn");
+    if (bargeToggle) bargeToggle.checked = state.voiceBargeIn;
     renderLiveVoicePickers(s);
     renderKokoroPickers(s);
     syncVoicePickerVisibility();
@@ -1892,6 +1940,11 @@
 
   settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const bargeToggle = document.getElementById("toggleVoiceBargeIn");
+    if (bargeToggle) {
+      state.voiceBargeIn = bargeToggle.checked;
+      localStorage.setItem("roundtable.voiceBargeIn", state.voiceBargeIn ? "1" : "0");
+    }
     const rateVal = Number(inputSpeechRate.value) || 1.05;
     const payload = {
       avatar_worker_url: inputAvatarWorkerUrl.value.trim(),
