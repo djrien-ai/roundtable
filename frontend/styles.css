@@ -1972,3 +1972,28 @@ html[data-layout="tiktok"] #btnLayout .tool-label {
 #sttBanner:not(.is-error) {
   display: none !important;
 }
+
+/* 9:16: wie het is + dat het een live AI-stem is (geen modelnamen in beeld) */
+html[data-layout="tiktok"] .ai-badge::after {
+  content: "LIVE AI VOICE";
+  margin-left: 7px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.82em;
+  letter-spacing: 0.06em;
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.rec-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rec-disclaimer {
+  font-size: clamp(8px, 1.35vh, 10px);
+  color: rgba(255, 255, 255, 0.62);
+  letter-spacing: 0.02em;
+}

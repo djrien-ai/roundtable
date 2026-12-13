@@ -1381,6 +1381,8 @@
   function updateRecConcept() {
     const el = document.getElementById("recConcept");
     if (el) el.textContent = state.scenario === "gta_vi" ? "GTA VI AI COMPANION" : "AI PANEL";
+    const disclaimer = document.getElementById("recDisclaimer");
+    if (disclaimer) disclaimer.classList.toggle("hidden", state.scenario !== "gta_vi");
   }
 
   function applyLayout(layout) {
@@ -1727,7 +1729,8 @@
         if (aiBadge) {
           const shortName = (p.name || p.id).split("/")[0].replace(/\(.*?\)/g, "").trim();
           aiBadge.dataset.desktop = p.badge || `AI · ${shortName}`;
-          aiBadge.dataset.rec = `AI · ${shortName} · ${engineName(p)}`;
+          // Opname (9:16): geen modelnaam in beeld, alleen wie het is; "LIVE AI VOICE" komt via CSS.
+          aiBadge.dataset.rec = `AI · ${shortName}`;
           aiBadge.textContent = currentLayout() === "tiktok" ? aiBadge.dataset.rec : aiBadge.dataset.desktop;
         }
 

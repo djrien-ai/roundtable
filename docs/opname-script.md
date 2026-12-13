@@ -1,75 +1,78 @@
 # Opnamescript — Roundtable × GTA VI AI Companion
 
-Jouw zinnen staan in het **Engels** (dat spreek je in). Jason en Lucia antwoorden live en zonder script, dus hun antwoorden zullen elke keer anders zijn. Dat is precies het bewijs dat het echt is. De tips tussen haakjes zijn voor jou en zeg je niet.
+Jouw zinnen staan in het **Engels** (dat spreek je in). Jason en Lucia antwoorden live en zonder script, dus hun antwoorden zijn elke keer anders. Dat is net het bewijs dat het echt is. De tips tussen haakjes zijn voor jou en zeg je niet.
 
-## Voorbereiding (2 minuten)
+**Kern van de video:** binnen 3 seconden moet de kijker weten wat hij ziet. Dat is *een app die jij bouwt*, waarmee je *live videobelt met AI-versies van Jason en Lucia*, die *je helpen met je game*.
 
-- Koptelefoon op, zodat hun stem niet terug in je microfoon komt.
-- Klik op **Voortgang** en controleer het spelprofiel. Het voorbeeldprofiel is: 23%, Vice Beach pharmacy job, 3 sterren, vast bij de helikopter op de causeway, $18,400, Lucia's health laag. Dit script gaat van dat profiel uit.
-- Kies de layout: **9:16** voor TikTok of Shorts, **16:9** voor YouTube of LinkedIn. Klik op **Mic**.
-- Doe eerst één proefzin ("Hey guys, can you hear me?") en wis het gesprek daarna met **Ophangen** (in 16:9).
-- Noem altijd iemands **naam** als je één persoon iets vraagt. Dan antwoordt alleen die persoon.
-- Na elke zin laat je een korte stilte, zodat de app weet dat je klaar bent.
+## Voorbereiding (1 minuut)
+
+- Koptelefoon op; microfoon-invoer op **MacBook Air microfoon**.
+- Layout **9:16**. Laad het Roundtable-venster opnieuw (**Cmd+R**) en zet **Mic** aan.
+- Controleer **Voortgang** (spelprofiel). Dit script gaat uit van het voorbeeld: 23%, vast bij de helikopter op de causeway, 3 sterren, $18,400.
+- Noem altijd een **naam** als je één persoon iets vraagt, en laat na elke zin een korte stilte.
 
 ---
 
-## A. TikTok / Shorts (9:16, ± 60 seconden)
+## A. TikTok / Shorts (9:16, ± 50–60 seconden)
 
-**Hook, de eerste 3 seconden** (eventueel als tekst in beeld bij het monteren):
-> *"I asked two AI characters from GTA VI to help me with my game. Live."*
+**0. Hook** (naar de camera, de eerste 3 seconden)
+> "I built an app where you can video-call Jason and Lucia from GTA VI — and they help you with your game. Live."
 
-1. **Jij:** "Jason, Lucia — I'm stuck. Can you help me?"
-   *(Ze reageren allebei kort.)*
+**1. Bewijs dat het live is**
+> "Jason, Lucia — say hi to TikTok."
+*(Ze reageren allebei kort, in hun rol.)*
 
-2. **Jij:** "Lucia, I keep getting caught by the police helicopter on the causeway bridge. What do I do?"
-   *(Lucia geeft concreet advies.)*
+**2. De echte vraag (het concept)**
+> "Lucia, I keep getting caught by the police helicopter on the causeway bridge. What do I do?"
+*(Alleen Lucia antwoordt, concreet.)*
 
-3. **Jij:** "Jason, do you agree with her?"
-   *(Alleen Jason antwoordt, en kijkt naar Lucia.)*
+**3. Ze reageren op elkaar**
+> "Jason, do you agree with her?"
 
-4. **Onderbreek-moment:** stel een open vraag en val er na ± 3 seconden in.
-   **Jij:** "Jason, tell me the whole story of your first job together."
-   *(Na een paar seconden, gewoon beginnen praten:)* "Wait, wait — Jason. Short version. Should I spend my eighteen grand on a faster car?"
-   *(Hij stopt meteen en beantwoordt je nieuwe vraag. Dit is je sterkste "het is echt"-moment.)*
+**4. Onderbreken: het sterkste moment**
+> "Jason, tell me the whole story of your first job together."
+*(Laat hem ± 3 seconden praten en begin dan gewoon zelf te praten:)*
+> "Wait, wait — short version. Should I spend my eighteen grand on a faster car?"
+*(Hij stopt meteen en beantwoordt je nieuwe vraag.)*
 
-5. **Afsluiter:** "Thanks guys. See you in Vice City."
+**5. Afsluiter** (naar de camera)
+> "This is Roundtable — an AI game companion I'm building. Should Rockstar put this in the game?"
 
 ---
 
 ## B. YouTube / LinkedIn (16:9, ± 2 à 3 minuten)
 
-**Intro naar de camera, voor je de mic aanzet:**
-> "This is Roundtable: a live video call with two AI characters inspired by GTA VI. They think and speak in about a second, see my game progress, and you can interrupt them like real people. Nothing here is scripted on their side. Let's try it."
+**Intro** (naar de camera, mic nog uit)
+> "I'm building Roundtable: a live video call with AI characters inspired by GTA VI. They think and speak in about a second, they know my game progress, and I can interrupt them like real people. Nothing on their side is scripted. Let's try it."
 
 **1. Kennismaken**
-- "Hey Jason, hey Lucia. I'm [jouw naam]. Can you hear me?"
+- "Hey Jason, hey Lucia. I'm [jouw naam]. Say hi to everyone watching."
 - "Lucia, what's the vibe in Vice City right now?"
 
-**2. De helpdesk-demo (het concept)**
+**2. De helpdesk-demo**
 - "Okay, real question. I'm twenty-three percent into the story. What should I do next?"
 - "Lucia, my health is low and I've got a three-star wanted level. Plan?"
 - "Jason, where's the safest place to hide the cash?"
 
 **3. Ze praten ook met elkaar**
 - "Do you two ever disagree on a plan? Jason, you first."
-- *(Laat ze even; Lucia reageert misschien op Jason.)*
 
 **4. Onderbreken**
 - "Lucia, tell me everything about the Leonida Keys."
 - *(Na ± 3 seconden:)* "Sorry — hold on, Lucia. Is it even worth going there yet?"
 
-**5. Doorvragen zonder naam** (de app onthoudt wie je gesprekspartner is)
+**5. Doorvragen zonder naam** (de app onthoudt met wie je praat)
 - "Lucia, what's the one mistake new players make?"
-- "And how do I avoid it?"  *(Lucia blijft antwoorden.)*
+- "And how do I avoid it?"
 
-**6. Afsluiter naar de camera** (mic uit)
-> "Imagine this inside the game: characters who know your progress and talk you through it. Rockstar, if you're watching — this is the helpdesk I want."
+**Afsluiter** (naar de camera, mic uit)
+> "Imagine this inside the game: characters who know your progress and talk you through it. This is a fan concept, not affiliated with Rockstar — but Rockstar, if you're watching: this is the companion I want."
 
 ---
 
 ## Tips bij de opname
 
-- **Eerste antwoord duurt ± 1 seconde.** Knip die stilte er in de montage niet weg, want die laat zien dat het live is.
-- **Iemand antwoordt die je niet aansprak?** Zeg gewoon "Lucia, ..." en ga verder. Dat is ook echt.
-- **Ondertitel:** max. 2 lijnen onderaan de tegel. In TikTok kun je die laten staan; de TikTok-tekst onderaan bedekt je eigen tegel, niet hun gezichten.
-- **Neem 2 à 3 takes op** en kies de beste. Hun antwoorden verschillen per take.
+- **De pauze van ± 1 seconde voor elk antwoord** knip je in de montage niet helemaal weg, want die laat zien dat het live is.
+- **Antwoordt de verkeerde persoon?** Zeg gewoon "Lucia, …" en ga verder.
+- **Neem 2 à 3 takes op.** De antwoorden verschillen per take.
+- De tekst voor je post staat in [tiktok-post.md](tiktok-post.md).
