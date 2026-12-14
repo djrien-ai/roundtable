@@ -36,6 +36,10 @@ from backend.models import (
     CAVEMAN_RULES_SUMMARY,
     GTA_VI_RULES_SUMMARY,
     SCENARIO_GTA_VI,
+    SCENARIO_BOARDROOM,
+    SCENARIOS,
+    ENGLISH_SCENARIOS,
+    BOARDROOM_RULES_SUMMARY,
     SCENARIO_STANDARD,
     AgentConfig,
     ProviderConfig,
@@ -60,7 +64,12 @@ from backend.tts import DEFAULT_VOICES, NeuralTTSService, normalize_edge_rate
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 AVATARS_DIR = BASE_DIR / "frontend" / "assets" / "avatars"
-VISEME_FOLDERS = {"gemini": "jason", "claude": "lucia"}
+# Welke beeldenset (frontend/assets/avatars/visemes/<map>) hoort bij welk panellid, per scenario.
+VISEME_FOLDERS_BY_SCENARIO = {
+    SCENARIO_GTA_VI: {"gemini": "jason", "claude": "lucia"},
+    SCENARIO_BOARDROOM: {"gemini": "daniel", "claude": "maya"},
+}
+VISEME_FOLDERS = VISEME_FOLDERS_BY_SCENARIO[SCENARIO_GTA_VI]  # oude naam, voor compatibiliteit
 
 
 VOICE_ENGINES = ("live", "kokoro", "gemini", "edge")
@@ -263,8 +272,8 @@ class PanelOrchestrator:
         """Welke panelleden worden bij naam genoemd (ook spraakherkenningsvarianten), in volgorde."""
         lowered = (text or "").lower()
         aliases = {
-            "gemini": {"jason", "jase", "jace", "jayson", "jaysen", "gemini"},
-            "claude": {"lucia", "lucía", "luce", "lucy", "luchia", "lusia", "lucie", "claude"},
+            "gemini": {"jason", "jase", "jace", "jayson", "jaysen", "gemini", "daniel", "dan", "danny", "daniels"},
+            "claude": {"lucia", "lucía", "luce", "lucy", "luchia", "lusia", "lucie", "claude", "maya", "maia", "mya", "maja"},
         }
         matches: list[tuple[int, str]] = []
         for agent_id in enabled:
@@ -293,7 +302,8 @@ class PanelOrchestrator:
                 if loop_path.exists():
                     loops[kind] = f"/static/assets/avatars/{loop_path.name}?v={int(loop_path.stat().st_mtime)}"
             viseme_url = ""
-            for folder in (VISEME_FOLDERS.get(agent_id, agent_id), agent_id):
+            folders = VISEME_FOLDERS_BY_SCENARIO.get(self.scenario, {})
+            for folder in (folders.get(agent_id, agent_id), agent_id):
                 manifest = AVATARS_DIR / "visemes" / folder / "atlas" / "manifest.json"
                 if manifest.exists():
                     viseme_url = (
@@ -301,9 +311,12 @@ class PanelOrchestrator:
                         f"?v={int(manifest.stat().st_mtime)}"
                     )
                     break
+            portrait_url = f"/static/assets/avatars/{agent_id}.jpg?v={version}" if exists else ""
+            if viseme_url:
+                portrait_url = viseme_url.replace("manifest.json", "base.jpg")
             assets[agent_id] = {
                 "viseme_url": viseme_url,
-                "url": f"/static/assets/avatars/{agent_id}.jpg?v={version}" if exists else "",
+                "url": portrait_url,
                 "exists": exists,
                 "size_bytes": jpg_path.stat().st_size if exists else 0,
                 "idle_video_url": loops.get("idle", ""),
@@ -357,6 +370,14 @@ class PanelOrchestrator:
                 "badge": f"AI · {short} (GTA VI)",
                 "role": "Vice City · Crew Fixer",
             }
+        if self.scenario == SCENARIO_BOARDROOM:
+            board = {
+                "gemini": ("Daniel", "CFO · Finance & Risk"),
+                "claude": ("Maya", "Head of Growth · Product & Vision"),
+                "custom": ("Sam", "COO · Operations"),
+            }
+            name, role = board.get(agent_id, (cfg.display_name, cfg.role))
+            return {"name": name, "badge": f"AI · {name}", "role": role}
         short = cfg.display_name.split("/")[0].strip()
         return {
             "name": cfg.display_name,
@@ -456,7 +477,7 @@ class PanelOrchestrator:
         if "avatar_worker_url" in updates and updates["avatar_worker_url"] is not None:
             self.avatar_bridge.set_url(str(updates["avatar_worker_url"]))
 
-        if updates.get("scenario") in (SCENARIO_STANDARD, SCENARIO_GTA_VI):
+        if updates.get("scenario") in SCENARIOS:
             self.scenario = str(updates["scenario"])
         if updates.get("voice_engine") in VOICE_ENGINES:
             self.voice_engine = str(updates["voice_engine"])
@@ -633,7 +654,11 @@ class PanelOrchestrator:
             "avatar_worker_url": self.avatar_bridge.url,
             "participants": participants,
             "caveman_rules": (
-                GTA_VI_RULES_SUMMARY if self.scenario == SCENARIO_GTA_VI else CAVEMAN_RULES_SUMMARY
+                GTA_VI_RULES_SUMMARY
+                if self.scenario == SCENARIO_GTA_VI
+                else BOARDROOM_RULES_SUMMARY
+                if self.scenario == SCENARIO_BOARDROOM
+                else CAVEMAN_RULES_SUMMARY
             ),
             "settings": self.get_settings(),
         }
@@ -847,7 +872,7 @@ class PanelOrchestrator:
         agent = self.agents[agent_id]
         meta = self.get_effective_agent_meta(agent_id)
         provider = self.providers[agent_id]
-        language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
+        language = "en" if self.scenario in ENGLISH_SCENARIOS else self.tts_settings.get("language", "nl")
         system_prompt = self._system_prompt(agent, language)
         turn_id = uuid.uuid4().hex[:10]
         effective_agent = AgentConfig(
@@ -1274,7 +1299,7 @@ class PanelOrchestrator:
         voice = (voice or default_voice).strip()
         style = (style or default_style).strip()
         meta = self.get_effective_agent_meta(agent_id)
-        language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
+        language = "en" if self.scenario in ENGLISH_SCENARIOS else self.tts_settings.get("language", "nl")
         system_prompt = self._system_prompt(self.agents[agent_id], language)
         prompt = f"{system_prompt}\n\nVOICE & DELIVERY: {style} Sound like a real person on a video call."
         user_text = (
@@ -1305,7 +1330,7 @@ class PanelOrchestrator:
         agent = self.agents[agent_id]
         meta = self.get_effective_agent_meta(agent_id)
         provider = self.providers[agent_id]
-        language = "en" if self.scenario == SCENARIO_GTA_VI else self.tts_settings.get("language", "nl")
+        language = "en" if self.scenario in ENGLISH_SCENARIOS else self.tts_settings.get("language", "nl")
         system_prompt = self._system_prompt(agent, language)
         turn_id = uuid.uuid4().hex[:10]
 

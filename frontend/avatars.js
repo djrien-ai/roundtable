@@ -108,12 +108,21 @@
       }
       this.canvas.width = manifest.width;
       this.canvas.height = manifest.height;
+      this.canvas.style.display = "";
       this.layer = document.createElement("canvas");
       this.layer.width = manifest.width;
       this.layer.height = manifest.height;
       this.ready = true;
       this.dirty = true;
       if (this.tile.portraitEl) this.tile.portraitEl.style.visibility = "hidden";
+    }
+
+    // Terug naar het gewone portret (bijv. bij een scenario zonder beeldenset).
+    unload() {
+      this.ready = false;
+      this.url = "";
+      if (this.canvas) this.canvas.style.display = "none";
+      if (this.tile.portraitEl) this.tile.portraitEl.style.visibility = "";
     }
 
     hasPose(name) {
@@ -372,7 +381,10 @@
     }
 
     setVisemeUrl(url) {
-      if (!url) return;
+      if (!url) {
+        this.face.unload();
+        return;
+      }
       this.face.load(url).catch(() => {
         this.face.ready = false;
       });

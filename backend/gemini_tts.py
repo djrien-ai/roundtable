@@ -45,6 +45,26 @@ GTA_VI_GEMINI_STYLES: dict[str, str] = {
     "custom": "Calm, street-smart Miami fixer. Low, unhurried, conversational.",
 }
 
+# AI Advisory Board: Daniel (CFO) en Maya (Head of Growth). Eigen, verzonnen personages.
+BOARDROOM_GEMINI_VOICES: dict[str, str] = {
+    "gemini": "Charon",  # Daniel — rustig, informatief
+    "claude": "Zephyr",  # Maya — helder, energiek
+    "custom": "Iapetus",
+}
+BOARDROOM_GEMINI_STYLES: dict[str, str] = {
+    "gemini": (
+        "American man in his late forties, a CFO: calm, warm-baritone and measured, with dry understated humor. "
+        "Speak at a steady, natural pace, fluent and confident, no hesitations or long pauses. "
+        "Sounds like a trusted senior advisor on a video call, never a newsreader."
+    ),
+    "claude": (
+        "American woman in her early thirties, a Head of Growth: bright, energetic and quick-witted, with real "
+        "conviction and a smile in her voice. Speak slightly faster than normal, punchy and fluent, "
+        "no hesitations. Sounds like a startup founder on a video call, never a newsreader."
+    ),
+    "custom": "Pragmatic American COO: clear, friendly, efficient, natural video-call delivery.",
+}
+
 STANDARD_GEMINI_VOICES: dict[str, str] = {
     "gemini": "Charon",
     "claude": "Aoede",
@@ -117,6 +137,8 @@ class GeminiTTSService:
     def resolve_voice(speaker: str, scenario: str, overrides: dict[str, str] | None = None) -> tuple[str, str]:
         if scenario == "gta_vi":
             voices, styles = GTA_VI_GEMINI_VOICES, GTA_VI_GEMINI_STYLES
+        elif scenario == "boardroom":
+            voices, styles = BOARDROOM_GEMINI_VOICES, BOARDROOM_GEMINI_STYLES
         else:
             voices, styles = STANDARD_GEMINI_VOICES, STANDARD_GEMINI_STYLES
         voice = voices.get(speaker, voices["gemini"])

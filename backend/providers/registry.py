@@ -198,7 +198,7 @@ class LocalConfigStore:
             if isinstance(stored.get("avatar_worker_url"), str)
             else os.getenv("AVATAR_WORKER_URL", "")
         )
-        scenario = stored.get("scenario") if stored.get("scenario") in ("standard", "gta_vi") else "gta_vi"
+        scenario = stored.get("scenario") if stored.get("scenario") in ("standard", "gta_vi", "boardroom") else "gta_vi"
         tts_settings = stored.get("tts", {}) if isinstance(stored.get("tts"), dict) else {}
 
         def _pick(key: str, allowed: tuple[str, ...]) -> str:
@@ -219,7 +219,7 @@ class LocalConfigStore:
                 "language": (
                     tts_settings.get("language")
                     if tts_settings.get("language") in ("nl", "en")
-                    else ("en" if scenario == "gta_vi" else "nl")
+                    else ("en" if scenario in ("gta_vi", "boardroom") else "nl")
                 ),
                 "rate": tts_settings.get("rate", "+5%"),
                 "voices": tts_settings.get("voices", {}) if isinstance(tts_settings.get("voices"), dict) else {},

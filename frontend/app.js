@@ -49,6 +49,25 @@
         },
       ],
     },
+    boardroom: {
+      badge: "AI Advisory Board · Live Call",
+      title: "Run a decision past your AI board",
+      desc: 'Hit <strong>Enter</strong> or turn on your <strong>Mic</strong> (English). Say <em>"Maya, ..."</em> or <em>"Daniel, ..."</em> to give one of them the floor. They answer you first, then challenge each other. Press <strong>Spacebar</strong> or just start talking to interrupt.',
+      chips: [
+        {
+          label: "Launch in Germany next quarter?",
+          prompt: "Maya, Daniel, should we launch in Germany next quarter? Give me your honest take.",
+        },
+        {
+          label: "Daniel first: hire 5 sales reps?",
+          prompt: "Daniel, Maya wants to hire five sales reps this quarter. Can we afford it?",
+        },
+        {
+          label: "Maya first: raise prices 20%?",
+          prompt: "Maya, should we raise our prices by twenty percent next month?",
+        },
+      ],
+    },
     gta_vi: {
       badge: "GTA VI · Vice City Live Call",
       title: "Talk live with Jason & Lucia",
@@ -591,7 +610,7 @@
 
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(entry.text);
-    const isGta = state.scenario === "gta_vi";
+    const isGta = state.scenario === "gta_vi" || state.scenario === "boardroom";
     const effLang = isGta ? "en" : state.ttsLanguage;
     const langPrefix = effLang === "en" ? "en" : "nl";
     utterance.lang = effLang === "en" ? "en-US" : "nl-NL";
@@ -1113,7 +1132,8 @@
     if (state.isBusy && !state.voiceBargeIn) return;
 
     const recognition = new SpeechRecognition();
-    const recLang = state.scenario === "gta_vi" || state.ttsLanguage === "en" ? "en-US" : "nl-NL";
+    const recLang =
+      state.scenario === "gta_vi" || state.scenario === "boardroom" || state.ttsLanguage === "en" ? "en-US" : "nl-NL";
     recognition.lang = recLang;
     recognition.interimResults = true;
     recognition.continuous = true;
@@ -1413,7 +1433,10 @@
 
   function updateRecConcept() {
     const el = document.getElementById("recConcept");
-    if (el) el.textContent = state.scenario === "gta_vi" ? "GTA VI AI COMPANION" : "AI PANEL";
+    if (el) {
+      el.textContent =
+        state.scenario === "gta_vi" ? "GTA VI AI COMPANION" : state.scenario === "boardroom" ? "AI ADVISORY BOARD" : "AI PANEL";
+    }
     const disclaimer = document.getElementById("recDisclaimer");
     if (disclaimer) disclaimer.classList.toggle("hidden", state.scenario !== "gta_vi");
   }
@@ -1686,9 +1709,10 @@
   }
 
   function applyScenarioUI(scenario) {
-    const resolved = scenario === "gta_vi" ? "gta_vi" : "standard";
+    const resolved = ["gta_vi", "boardroom"].includes(scenario) ? scenario : "standard";
     state.scenario = resolved;
     const isGta = resolved === "gta_vi";
+    const isBoard = resolved === "boardroom";
 
     if (scenarioSelect) {
       scenarioSelect.value = resolved;
@@ -1698,10 +1722,13 @@
       modalScenarioSelect.value = resolved;
     }
     if (rulesPillLabel) {
-      rulesPillLabel.textContent = isGta ? "Vice City RP" : "Caveman-regels";
+      rulesPillLabel.textContent = isGta ? "Vice City RP" : isBoard ? "Board rules" : "Caveman-regels";
     }
-    if (btnTurnGeminiLabel) btnTurnGeminiLabel.textContent = isGta ? "Jason" : "Gemini";
-    if (btnTurnClaudeLabel) btnTurnClaudeLabel.textContent = isGta ? "Lucia" : "Claude";
+    if (btnTurnGeminiLabel) btnTurnGeminiLabel.textContent = isGta ? "Jason" : isBoard ? "Daniel" : "Gemini";
+    if (btnTurnClaudeLabel) btnTurnClaudeLabel.textContent = isGta ? "Lucia" : isBoard ? "Maya" : "Claude";
+    // Spelvoortgang hoort alleen bij het GTA-scenario.
+    const btnProgressEl = document.getElementById("btnProgress");
+    if (btnProgressEl) btnProgressEl.classList.toggle("hidden", !isGta);
     renderStarterPrompts(resolved);
     updateRecConcept();
   }
@@ -1789,6 +1816,7 @@
             avatarStage.updateIdleVideo(p.id, "");
             avatarStage.updateTalkVideo(p.id, "");
           } else {
+            avatarStage.updateVisemes(p.id, ""); // ander scenario zonder beeldenset: gewoon het portret
             avatarStage.updateTalkVideo(p.id, p.talk_video_url || "");
           }
         }

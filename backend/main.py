@@ -304,7 +304,7 @@ async def synthesize_tts(payload: TTSRequestPayload) -> Response:
     scenario = payload.scenario or orchestrator.scenario
     language = (
         "en"
-        if scenario == "gta_vi"
+        if scenario in ("gta_vi", "boardroom")
         else (payload.language or orchestrator.tts_settings.get("language", "nl"))
     )
     rate = payload.rate if payload.rate is not None else orchestrator.tts_settings.get("rate", "+5%")
@@ -359,14 +359,13 @@ async def panel_websocket(websocket: WebSocket) -> None:
                 orchestrator.apply_interruption(payload.get("speaker"), str(payload.get("heard_text") or ""))
             elif action == "set_scenario":
                 new_scenario = str(payload.get("scenario", "")).strip()
-                if new_scenario in ("standard", "gta_vi"):
+                if new_scenario in ("standard", "gta_vi", "boardroom"):
                     orchestrator.update_settings({"scenario": new_scenario}, persist=True)
                     await manager.broadcast(orchestrator.get_state())
-                    label = (
-                        "GTA VI — Vice City (Jason & Lucia)"
-                        if new_scenario == "gta_vi"
-                        else "Standard AI (Dutch/English)"
-                    )
+                    label = {
+                        "gta_vi": "GTA VI, Vice City (Jason & Lucia)",
+                        "boardroom": "AI Advisory Board (Maya & Daniel)",
+                    }.get(new_scenario, "Standard AI (Dutch/English)")
                     await manager.broadcast(
                         {
                             "type": "notice",
