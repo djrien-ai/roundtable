@@ -1,0 +1,114 @@
+{
+  "width": 1280,
+  "height": 720,
+  "base": "base.jpg",
+  "zones": {
+    "mouth": {
+      "x": 538,
+      "y": 310,
+      "w": 181,
+      "h": 190
+    },
+    "eyes": {
+      "x": 524,
+      "y": 184,
+      "w": 229,
+      "h": 120
+    }
+  },
+  "frames": {
+    "02_mbp": {
+      "zone": "mouth",
+      "src": "02_mbp.webp"
+    },
+    "03_fv": {
+      "zone": "mouth",
+      "src": "03_fv.webp"
+    },
+    "04_th": {
+      "zone": "mouth",
+      "src": "04_th.webp"
+    },
+    "05_l": {
+      "zone": "mouth",
+      "src": "05_l.webp"
+    },
+    "06_aa": {
+      "zone": "mouth",
+      "src": "06_aa.webp"
+    },
+    "07_ah": {
+      "zone": "mouth",
+      "src": "07_ah.webp"
+    },
+    "08_ee": {
+      "zone": "mouth",
+      "src": "08_ee.webp"
+    },
+    "09_eh": {
+      "zone": "mouth",
+      "src": "09_eh.webp"
+    },
+    "10_oh": {
+      "zone": "mouth",
+      "src": "10_oh.webp"
+    },
+    "11_oo": {
+      "zone": "mouth",
+      "src": "11_oo.webp"
+    },
+    "12_s": {
+      "zone": "mouth",
+      "src": "12_s.webp"
+    },
+    "13_r": {
+      "zone": "mouth",
+      "src": "13_r.webp"
+    },
+    "14_eyes_half": {
+      "zone": "eyes",
+      "src": "14_eyes_half.webp"
+    },
+    "15_eyes_closed": {
+      "zone": "eyes",
+      "src": "15_eyes_closed.webp"
+    },
+    "16_brows_up": {
+      "zone": "eyes",
+      "src": "16_brows_up.webp"
+    },
+    "gaze_left": {
+      "zone": "eyes",
+      "src": "gaze_left.webp"
+    },
+    "gaze_right": {
+      "zone": "eyes",
+      "src": "gaze_right.webp"
+    },
+    "gaze_up": {
+      "zone": "eyes",
+      "src": "gaze_up.webp"
+    },
+    "gaze_down": {
+      "zone": "eyes",
+      "src": "gaze_down.webp"
+    },
+    "gaze_up_left": {
+      "zone": "eyes",
+      "src": "gaze_up_left.webp"
+    },
+    "gaze_up_right": {
+      "zone": "eyes",
+      "src": "gaze_up_right.webp"
+    },
+    "gaze_down_left": {
+      "zone": "eyes",
+      "src": "gaze_down_left.webp"
+    },
+    "gaze_down_right": {
+      "zone": "eyes",
+      "src": "gaze_down_right.webp"
+    }
+  },
+  "poses": {}
+}
