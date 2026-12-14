@@ -1713,6 +1713,7 @@
     state.scenario = resolved;
     const isGta = resolved === "gta_vi";
     const isBoard = resolved === "boardroom";
+    document.documentElement.setAttribute("data-scenario", resolved);
 
     if (scenarioSelect) {
       scenarioSelect.value = resolved;
@@ -1755,7 +1756,7 @@
       panelModeBadge.textContent = "Hybride modus";
       panelModeBadge.classList.add("live");
     } else if (pm === "live") {
-      panelModeBadge.textContent = "Gemini Live · denkt + spreekt";
+      panelModeBadge.textContent = state.scenario === "boardroom" ? "Live AI · thinks + speaks" : "Gemini Live · denkt + spreekt";
       panelModeBadge.classList.add("live");
     } else {
       panelModeBadge.textContent = "Live modus";
@@ -1769,7 +1770,11 @@
         kokoro: "Kokoro (lokaal)",
         gemini: "Gemini TTS",
       }[data.voice_engine] || "edge-tts";
-    avatarModeBadge.textContent = isColab ? "Colab · Wav2Lip GPU" : `Live · ${voiceLabel}`;
+    avatarModeBadge.textContent = isColab
+      ? "Colab · Wav2Lip GPU"
+      : state.scenario === "boardroom"
+        ? "Live avatars"
+        : `Live · ${voiceLabel}`;
     avatarModeBadge.classList.toggle("colab", isColab);
 
     let customActive = false;

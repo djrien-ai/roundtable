@@ -2002,3 +2002,9 @@ html[data-layout="tiktok"] .ai-badge::after {
 html[data-layout="tiktok"] .toast:not(.error) {
   display: none !important;
 }
+
+/* AI Advisory Board: geen modelnamen in beeld (tegels en chat), alleen wie er praat */
+html[data-scenario="boardroom"] .video-tile:not([data-speaker="user"]) .provider-tag,
+html[data-scenario="boardroom"] .msg-mode {
+  display: none !important;
+}

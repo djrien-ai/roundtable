@@ -45,6 +45,7 @@ Scenario **AI Advisory Board**: Maya (Head of Growth) en Daniel (CFO). Jouw zinn
 > • real-time AI voices (about 1 second to the first word)
 > • name-based turn-taking: say "Daniel" and only Daniel answers
 > • live avatars that look at whoever is speaking
+> • model-agnostic: each advisor can run on a different AI model, the orchestrator doesn't care which AI is behind the face
 >
 > Why I'm building this: one AI that always agrees with you isn't advice. Two opposing views, live, force better decisions. Think strategy sparring, pitch practice or interview prep.
 >
