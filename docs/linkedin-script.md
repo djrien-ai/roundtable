@@ -2,35 +2,34 @@
 
 Scenario **AI Advisory Board**: Maya (Head of Growth) en Daniel (CFO). Jouw zinnen staan in het Engels. Maya en Daniel antwoorden live en zonder script. Na elke zin wacht je tot ze uitgesproken zijn. Tussenin wordt niets geknipt, alleen begin en einde.
 
-**Kern:** binnen 3 seconden moet de kijker zien dat er twee AI-adviseurs live in een videogesprek zitten, en dat ze het oneens zijn.
+**Kern:** jij zegt zo weinig mogelijk. Korte vragen, Maya en Daniel doen het werk.
 
 ---
 
-**1. Hook + vraag** (in één adem, naar de camera)
-> "This is my AI advisory board, live on a call. Maya, Daniel, should we launch in Germany next quarter?"
+**1.** Mic aan, meteen:
+> "Hi guys. Maya, should we launch in Germany next quarter?"
 
-*(Maya en Daniel antwoorden allebei. Meestal is Maya voor en remt Daniel af.)*
+*Maya antwoordt. Wacht tot ze helemaal stil is.*
 
-**2. Doorvragen bij één persoon**
-> "Daniel, what would make you say yes?"
+**2.**
+> "Daniel, do you agree?"
 
-**3. Ze laten botsen**
-> "Maya, he's worried about the budget. Convince him."
+*Daniel antwoordt (meestal: ja, maar…). Wacht tot hij stil is.*
 
-**4. Onderbreken: het sterkste moment**
-> "Maya, walk me through the full ninety-day plan."
-*(Laat haar ± 3 seconden praten en zeg dan meteen:)*
-> "Wait, Maya. One sentence. What do we do on Monday?"
+**3.**
+> "Maya, give me the full plan."
 
-**5. Afsluiter** (een uitspraak, geen vraag, zodat ze niet meer antwoorden)
-> "Thanks, both. That's a decision."
+*Zodra Maya begint te praten: tel rustig in je hoofd **één, twee, drie**. Zeg dan meteen, ook al praat ze nog:*
 
----
+**4.**
+> "Wait, Maya. One sentence."
 
-## Tips
-- Noem altijd een **naam** als je één persoon iets vraagt.
-- Bij het onderbreken werken **"Wait"** of de **naam** van wie praat meteen.
-- Antwoorden ze na je afsluiter toch nog, dan knip ik dat er achteraf af.
+*Maya stopt en geeft één zin. Wacht tot ze stil is.*
+
+**5.**
+> "Thanks, both."
+
+*Zet Mic uit. Wat ze daarna nog zeggen, knip ik weg.*
 
 ---
 
