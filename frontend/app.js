@@ -1780,7 +1780,9 @@
         if (badge) {
           const isLive = p.mode !== "mock";
           const modeLabel = MODE_LABELS[p.mode] || p.mode;
-          badge.textContent = isLive && p.model ? `${modeLabel} · ${p.model}` : modeLabel;
+          // Kort en leesbaar in beeld; het volledige model staat in de tooltip.
+          badge.textContent = modeLabel;
+          badge.title = isLive && p.model ? `${modeLabel} · ${p.model}` : modeLabel;
           badge.classList.toggle("tag-live", isLive);
           badge.classList.toggle("tag-mock", !isLive);
         }
