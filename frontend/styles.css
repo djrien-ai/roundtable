@@ -2008,3 +2008,8 @@ html[data-scenario="boardroom"] .video-tile:not([data-speaker="user"]) .provider
 html[data-scenario="boardroom"] .msg-mode {
   display: none !important;
 }
+
+/* AI Advisory Board (ook 16:9-opname): geen meldingen in beeld, alleen fouten */
+html[data-scenario="boardroom"] .toast:not(.error) {
+  display: none !important;
+}
